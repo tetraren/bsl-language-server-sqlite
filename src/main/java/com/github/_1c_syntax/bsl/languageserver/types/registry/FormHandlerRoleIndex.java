@@ -24,6 +24,7 @@ package com.github._1c_syntax.bsl.languageserver.types.registry;
 import com.github._1c_syntax.bsl.languageserver.context.DocumentContext;
 import com.github._1c_syntax.bsl.languageserver.infrastructure.WorkspaceScope;
 import com.github._1c_syntax.bsl.languageserver.types.model.TypeRef;
+import com.github._1c_syntax.utils.Lazy;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
@@ -31,6 +32,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Consumer;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Кем объявлен обработчик, живущий в модуле формы: самой формой, элементом шапки,
@@ -39,8 +42,8 @@ import java.util.concurrent.ConcurrentHashMap;
  * Для системы типов эта разница несущественна — все они висят на типе форме
  * {@code MemberKind.EVENT}-членами и резолвятся по имени. Но снаружи она видна:
  * от роли зависит и стандартная область модуля (ИТС std455), и то, как обработчик
- * называется в hover'е. Источник знания один — {@code Form.xml}, поэтому индекс
- * наполняет {@link FormTypesProvider} при регистрации формы.
+ * называется в hover'е. {@link FormTypesProvider} передаёт данные формы при регистрации.
+ * Роли вычисляются при первом обращении к ним.
  */
 @Component
 @WorkspaceScope
@@ -71,20 +74,25 @@ public class FormHandlerRoleIndex {
 
   private final EventHandlerResolver eventHandlerResolver;
 
-  private final Map<TypeRef, Map<String, Handler>> byForm = new ConcurrentHashMap<>();
+  private final Map<TypeRef, Lazy<Map<String, Handler>>> byForm = new ConcurrentHashMap<>();
+  private volatile @Nullable Consumer<TypeRef> lazyLoader;
+
+  void useLazyLoader(Consumer<TypeRef> loader) {
+    lazyLoader = loader;
+  }
+
+  void unregister(TypeRef formRef) {
+    byForm.remove(formRef);
+  }
 
   /**
    * Запоминает роли обработчиков одной формы.
    *
    * @param formRef  тип формы.
-   * @param handlers обработчики по имени процедуры (в нижнем регистре).
+   * @param handlers отложенное построение индекса по имени процедуры в нижнем регистре.
    */
-  void register(TypeRef formRef, Map<String, Handler> handlers) {
-    if (handlers.isEmpty()) {
-      byForm.remove(formRef);
-    } else {
-      byForm.put(formRef, Map.copyOf(handlers));
-    }
+  void register(TypeRef formRef, Lazy<Map<String, Handler>> handlers) {
+    byForm.put(formRef, handlers);
   }
 
   /**
@@ -95,8 +103,21 @@ public class FormHandlerRoleIndex {
    * @return роль; пусто, если модуль не формы либо метод обработчиком не объявлен.
    */
   public Optional<Handler> roleOf(DocumentContext documentContext, String methodName) {
-    return eventHandlerResolver.eventOwnerTypeRef(documentContext)
-      .map(byForm::get)
-      .map(handlers -> handlers.get(methodName.toLowerCase(Locale.ROOT)));
+    var ownerRef = eventHandlerResolver.eventOwnerTypeRef(documentContext).orElse(null);
+    if (ownerRef == null) {
+      return Optional.empty();
+    }
+    var lazy = byForm.get(ownerRef);
+    if (lazy == null) {
+      var loader = lazyLoader;
+      if (loader != null) {
+        loader.accept(ownerRef);
+        lazy = byForm.get(ownerRef);
+      }
+    }
+    if (lazy == null) {
+      return Optional.empty();
+    }
+    return Optional.ofNullable(lazy.getOrCompute().get(methodName.toLowerCase(Locale.ROOT)));
   }
 }

@@ -21,11 +21,15 @@
  */
 package com.github._1c_syntax.bsl.languageserver.types.oscript;
 
+import com.github._1c_syntax.bsl.languageserver.utils.WorkspaceInput;
+
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
@@ -69,32 +73,67 @@ record DirContents(Map<String, Path> subdirs, List<Path> osFiles, @Nullable Path
    * @return его содержимое; {@link #EMPTY}, если каталог нечитаем
    */
   static DirContents read(Path dir) {
-    var subdirs = new LinkedHashMap<String, Path>();
-    var osFiles = new ArrayList<Path>();
-    Path libConfig = null;
-    try (var stream = Files.newDirectoryStream(dir)) {
-      for (var entry : stream) {
-        BasicFileAttributes attrs;
-        try {
-          attrs = Files.readAttributes(entry, BasicFileAttributes.class);
-        } catch (IOException e) {
-          LOGGER.debug("Skipping unreadable entry while scanning oscript libraries: {}", entry, e);
-          continue;
-        }
-        if (attrs.isDirectory()) {
-          subdirs.put(entry.getFileName().toString(), entry);
-        } else if (attrs.isRegularFile()) {
-          var name = entry.getFileName().toString().toLowerCase(Locale.ROOT);
-          if (libConfig == null && LIB_CONFIG_FILENAME.equals(name)) {
-            libConfig = entry.toAbsolutePath().normalize();
-          } else if (name.endsWith(OS_SUFFIX)) {
-            osFiles.add(entry);
-          }
-        }
+    var scope = WorkspaceInput.forWorkspace(dir);
+    if (scope != null) {
+      try {
+        return summarizeScoped(scope.listDirectory(dir));
+      } catch (NoSuchFileException absent) {
+        return EMPTY;
+      } catch (IOException failure) {
+        throw new UncheckedIOException(failure);
       }
+    }
+    try (var stream = Files.newDirectoryStream(dir)) {
+      return summarize(stream);
     } catch (IOException e) {
       LOGGER.debug("Skipping unreadable directory while scanning oscript libraries: {}", dir, e);
       return EMPTY;
+    }
+  }
+
+  private static DirContents summarizeScoped(List<Map.Entry<Path, BasicFileAttributes>> entries) {
+    var subdirs = new LinkedHashMap<String, Path>();
+    var osFiles = new ArrayList<Path>();
+    Path libConfig = null;
+    for (var item : entries) {
+      var entry = item.getKey();
+      var attrs = item.getValue();
+      if (attrs.isDirectory()) {
+        subdirs.put(entry.getFileName().toString(), entry);
+      } else if (attrs.isRegularFile()) {
+        var name = entry.getFileName().toString().toLowerCase(Locale.ROOT);
+        if (libConfig == null && LIB_CONFIG_FILENAME.equals(name)) {
+          libConfig = entry.toAbsolutePath().normalize();
+        } else if (name.endsWith(OS_SUFFIX)) {
+          osFiles.add(entry);
+        }
+      }
+    }
+    return new DirContents(subdirs, osFiles, libConfig);
+  }
+
+  private static DirContents summarize(Iterable<Path> entries) {
+    var subdirs = new LinkedHashMap<String, Path>();
+    var osFiles = new ArrayList<Path>();
+    Path libConfig = null;
+    for (var entry : entries) {
+      BasicFileAttributes attrs;
+      try {
+        attrs = Files.readAttributes(entry, BasicFileAttributes.class);
+      } catch (IOException e) {
+        LOGGER.debug("Skipping unreadable entry while scanning oscript libraries: {}", entry, e);
+        continue;
+      }
+      if (attrs.isDirectory()) {
+        subdirs.put(entry.getFileName().toString(), entry);
+      } else if (attrs.isRegularFile()) {
+        var name = entry.getFileName().toString().toLowerCase(Locale.ROOT);
+        if (libConfig == null && LIB_CONFIG_FILENAME.equals(name)) {
+          libConfig = entry.toAbsolutePath().normalize();
+        } else if (name.endsWith(OS_SUFFIX)) {
+          osFiles.add(entry);
+        }
+      }
     }
     return new DirContents(subdirs, osFiles, libConfig);
   }

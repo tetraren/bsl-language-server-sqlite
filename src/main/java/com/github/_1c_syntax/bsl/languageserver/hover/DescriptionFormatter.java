@@ -240,7 +240,7 @@ public class DescriptionFormatter {
 
     var mdObject = documentContext.getMdObject();
     String mdoRefLocal = mdObject.map(md -> documentContext.getServerContext()
-      .getConfiguration()
+      .configurationSettings()
       .getMdoRefLocal(md)
     ).orElseGet(() -> oScriptLibraryIndex.findByUri(uri)
       .map(OScriptLibraryIndex.LibraryEntry::qualifiedName)

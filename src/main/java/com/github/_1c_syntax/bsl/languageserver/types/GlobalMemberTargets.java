@@ -26,6 +26,7 @@ import com.github._1c_syntax.bsl.languageserver.types.compilation.CompilationCon
 import com.github._1c_syntax.bsl.languageserver.types.registry.GlobalScopeProvider;
 import com.github._1c_syntax.bsl.languageserver.types.TypeService.TypedMember;
 import com.github._1c_syntax.bsl.languageserver.utils.Ranges;
+import com.github._1c_syntax.bsl.mdo.CommonModule;
 import com.github._1c_syntax.bsl.types.ModuleType;
 import org.antlr.v4.runtime.tree.TerminalNode;
 
@@ -56,11 +57,21 @@ final class GlobalMemberTargets {
 
   /** Найти альтернативные экспортные объявления глобальных модулей и модулей приложения/соединения. */
   List<MemberCallTarget> sourceTargets(String name) {
+    var server = documentContext.getServerContext();
+    var database = server.getReferenceDatabase();
+    if (server.isCatalogRestored() && database != null) {
+      return globalTargets.computeIfAbsent(name, key -> exportedGlobalTargets(key, database.exportingModuleCandidates(key)
+        .stream().map(server::getDocumentNoLock).filter(java.util.Objects::nonNull)
+        .filter(owner -> owner.getModuleType() != ModuleType.CommonModule
+          || owner.getMdObject().filter(CommonModule.class::isInstance).map(CommonModule.class::cast)
+            .filter(CommonModule::isGlobal).isPresent())
+        .toList()));
+    }
     if (!globalsCollected) {
       collectGlobalModules();
       globalsCollected = true;
     }
-    return globalTargets.computeIfAbsent(name, this::exportedGlobalTargets);
+    return globalTargets.computeIfAbsent(name, key -> exportedGlobalTargets(key, globalModules));
   }
 
   private void collectGlobalModules() {
@@ -77,9 +88,9 @@ final class GlobalMemberTargets {
     }
   }
 
-  private List<MemberCallTarget> exportedGlobalTargets(String name) {
+  private List<MemberCallTarget> exportedGlobalTargets(String name, List<DocumentContext> modules) {
     List<MemberCallTarget> targets = new ArrayList<>();
-    for (var owner : globalModules) {
+    for (var owner : modules) {
       for (var definition : contextResolver.declarations(owner).getOrDefault(name, List.of())) {
         if (definition.exported()) {
           targets.add(new MemberCallTarget(owner, definition));
@@ -91,6 +102,6 @@ final class GlobalMemberTargets {
 
   boolean isPlatformFunction(String name) {
     return globalScopeProvider.globalFunction(name, documentContext.getFileType())
-      .filter(member -> member.getSourceSymbol().isEmpty()).isPresent();
+      .filter(member -> !member.hasSourceSymbol()).isPresent();
   }
 }

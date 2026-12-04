@@ -22,8 +22,10 @@
 package com.github._1c_syntax.bsl.languageserver.types.model;
 
 import com.github._1c_syntax.bsl.languageserver.context.symbol.SourceDefinedSymbol;
+import org.jspecify.annotations.Nullable;
 
 import java.lang.ref.WeakReference;
+import java.net.URI;
 import java.util.Optional;
 
 /**
@@ -35,11 +37,21 @@ import java.util.Optional;
  *
  * @param ref         ссылка на тип в реестре типов
  * @param declaration слабая ссылка на символ-источник, объявивший тип
+ * @param declarationUri известный URI объявления или {@code null}
  */
-public record UserType(TypeRef ref, WeakReference<SourceDefinedSymbol> declaration) implements Type {
+public record UserType(TypeRef ref, WeakReference<SourceDefinedSymbol> declaration,
+                       @Nullable URI declarationUri) implements Type {
+
+  public UserType(TypeRef ref, WeakReference<SourceDefinedSymbol> declaration) {
+    this(ref, declaration, null);
+  }
 
   public UserType(TypeRef ref, SourceDefinedSymbol symbol) {
     this(ref, new WeakReference<>(symbol));
+  }
+
+  public UserType(TypeRef ref, SourceDefinedSymbol symbol, @Nullable URI declarationUri) {
+    this(ref, new WeakReference<>(symbol), declarationUri);
   }
 
   /**
@@ -47,5 +59,10 @@ public record UserType(TypeRef ref, WeakReference<SourceDefinedSymbol> declarati
    */
   public Optional<SourceDefinedSymbol> getDeclaration() {
     return Optional.ofNullable(declaration.get());
+  }
+
+  public Optional<URI> getDeclarationUri() {
+    return declarationUri != null ? Optional.of(declarationUri)
+      : getDeclaration().map(symbol -> symbol.getOwner().getUri());
   }
 }

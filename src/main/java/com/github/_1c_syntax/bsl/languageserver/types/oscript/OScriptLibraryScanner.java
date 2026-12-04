@@ -21,9 +21,12 @@
  */
 package com.github._1c_syntax.bsl.languageserver.types.oscript;
 
+import com.github._1c_syntax.bsl.languageserver.utils.WorkspaceInput;
+
 import com.github._1c_syntax.bsl.languageserver.context.ServerContext;
 import com.github._1c_syntax.bsl.languageserver.types.oscript.ConventionalLibraryDiscovery.ConventionalLibrary;
 import lombok.RequiredArgsConstructor;
+import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Component;
 
 import java.nio.file.Files;
@@ -84,11 +87,17 @@ public class OScriptLibraryScanner {
    * @return найденные манифесты и convention/flat-библиотеки
    */
   public ScanResult scan(ServerContext serverContext) {
+    return scan(serverContext, null);
+  }
+
+  /** The source walk established the absence of libraries under one root of a trusted revision. */
+  public ScanResult scan(ServerContext serverContext, @Nullable Path rootWithoutLibraries) {
     var libConfigs = new LinkedHashSet<Path>();
     var conventional = new ArrayList<ConventionalLibrary>();
     var visited = new HashSet<Path>();
+    var input = WorkspaceInput.forWorkspace(serverContext.getWorkspaceUri());
     for (var root : rootResolver.getRoots(serverContext)) {
-      if (Files.isDirectory(root)) {
+      if (!root.equals(rootWithoutLibraries) && (input == null ? Files.isDirectory(root) : input.isDirectory(root))) {
         walk(root, visited, libConfigs, conventional, 0, false);
       }
     }

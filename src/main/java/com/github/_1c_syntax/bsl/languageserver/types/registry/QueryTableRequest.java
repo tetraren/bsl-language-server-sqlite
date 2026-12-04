@@ -22,7 +22,7 @@
 package com.github._1c_syntax.bsl.languageserver.types.registry;
 
 import com.github._1c_syntax.bsl.context.api.ContextQueryTable;
-import com.github._1c_syntax.bsl.mdclasses.CF;
+import com.github._1c_syntax.bsl.languageserver.context.ServerContext;
 import com.github._1c_syntax.bsl.mdo.MD;
 import com.github._1c_syntax.bsl.mdo.storage.form.FormDynamicListAttribute;
 import org.jspecify.annotations.Nullable;
@@ -38,10 +38,7 @@ import java.util.Map;
  *                     {@code AccumulationRegister.Продажи.Turnovers}).
  * @param mdo          объект метаданных таблицы; {@code null}, если по имени он
  *                     не нашёлся — например, у битой ссылки.
- * @param configuration метаданные конфигурации; {@code null}, если конфигурация
- *                     ещё не прочитана. Нужны источникам, которым мало объекта
- *                     таблицы: общий реквизит объявлен не в её составе, а со
- *                     своей стороны.
+ * @param workspace рабочая область для поиска связанных объектов и общих реквизитов.
  * @param table        платформенное описание таблицы из синтакс-помощника;
  *                     {@code null}, если платформа не установлена либо такой
  *                     таблицы в её описании нет.
@@ -53,7 +50,7 @@ import java.util.Map;
  */
 record QueryTableRequest(String tableName,
                          @Nullable MD mdo,
-                         @Nullable CF configuration,
+                         @Nullable ServerContext workspace,
                          @Nullable ContextQueryTable table,
                          Map<String, String> nameBindings,
                          @Nullable FormDynamicListAttribute list) {

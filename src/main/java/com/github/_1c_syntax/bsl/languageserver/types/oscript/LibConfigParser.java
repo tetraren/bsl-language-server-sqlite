@@ -21,6 +21,8 @@
  */
 package com.github._1c_syntax.bsl.languageserver.types.oscript;
 
+import com.github._1c_syntax.bsl.languageserver.utils.WorkspaceInput;
+
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
@@ -30,6 +32,7 @@ import javax.xml.stream.XMLStreamException;
 import javax.xml.stream.XMLStreamReader;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -80,9 +83,13 @@ public final class LibConfigParser {
 
     // Фабрика создаётся на вызов: XMLInputFactory не гарантирует потокобезопасность,
     // а newDefaultFactory() дёшев (без ServiceLoader), parse() не на горячем пути.
-    try (var input = Files.newInputStream(libConfigPath)) {
+    var scope = WorkspaceInput.forWorkspace(libConfigPath);
+    try (var input = scope == null ? Files.newInputStream(libConfigPath) : scope.open(libConfigPath)) {
       readEntries(createXmlInputFactory().createXMLStreamReader(input), modules, classes);
     } catch (IOException e) {
+      if (scope != null) {
+        throw new UncheckedIOException(e);
+      }
       LOGGER.warn("Failed to parse lib.config: {}", libConfigPath, e);
       return new LibConfig(List.of(), List.of());
     } catch (XMLStreamException e) {

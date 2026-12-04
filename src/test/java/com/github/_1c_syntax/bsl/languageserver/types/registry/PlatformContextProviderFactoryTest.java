@@ -26,12 +26,15 @@ import com.github._1c_syntax.bsl.context.api.Context;
 import com.github._1c_syntax.bsl.context.api.ContextProvider;
 import com.github._1c_syntax.bsl.context.api.QueryContextProvider;
 import com.github._1c_syntax.bsl.languageserver.configuration.LanguageServerConfiguration;
+import com.github._1c_syntax.bsl.languageserver.configuration.diagnostics.DiagnosticsOptions;
 import com.github._1c_syntax.bsl.languageserver.configuration.platform.V8PlatformOptions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.mockito.MockedStatic;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.Collections;
@@ -95,6 +98,7 @@ class PlatformContextProviderFactoryTest {
   @SuppressWarnings({"unchecked", "rawtypes"})
   void create_runsAutoDetect_whenBinPathNotConfigured() throws IOException {
     var configuration = mock(LanguageServerConfiguration.class);
+    when(configuration.getDiagnosticsOptions()).thenReturn(new DiagnosticsOptions());
     var options = mock(V8PlatformOptions.class);
     when(configuration.getV8PlatformOptions()).thenReturn(options);
     when(options.isEnabled()).thenReturn(true);
@@ -129,6 +133,7 @@ class PlatformContextProviderFactoryTest {
   @SuppressWarnings({"unchecked", "rawtypes"})
   void create_runsFromPlatformBin_whenBinPathConfigured() throws IOException {
     var configuration = mock(LanguageServerConfiguration.class);
+    when(configuration.getDiagnosticsOptions()).thenReturn(new DiagnosticsOptions());
     var options = mock(V8PlatformOptions.class);
     Path binPath = Paths.get("/opt/1cv8/bin");
     when(configuration.getV8PlatformOptions()).thenReturn(options);
@@ -158,6 +163,7 @@ class PlatformContextProviderFactoryTest {
   @Test
   void create_returnsEmpty_whenGrabberProviderIsNull() throws IOException {
     var configuration = mock(LanguageServerConfiguration.class);
+    when(configuration.getDiagnosticsOptions()).thenReturn(new DiagnosticsOptions());
     var options = mock(V8PlatformOptions.class);
     when(configuration.getV8PlatformOptions()).thenReturn(options);
     when(options.isEnabled()).thenReturn(true);
@@ -176,6 +182,33 @@ class PlatformContextProviderFactoryTest {
 
       assertThat(result).isEmpty();
       verify(grabber, times(1)).parse();
+    }
+  }
+
+  @Test
+  void diagnosticsFingerprintChangesWithPlatformHelp(@TempDir Path bin) throws IOException {
+    var configuration = mock(LanguageServerConfiguration.class);
+    var options = new DiagnosticsOptions();
+    options.setAnalyzeOnStart(true);
+    when(configuration.getDiagnosticsOptions()).thenReturn(options);
+    var platform = mock(V8PlatformOptions.class);
+    when(configuration.getV8PlatformOptions()).thenReturn(platform);
+    when(platform.isEnabled()).thenReturn(true);
+    when(platform.getBinPath()).thenReturn(bin);
+    var grabber = mock(PlatformContextGrabber.class);
+    when(grabber.getProvider()).thenReturn(mock(ContextProvider.class));
+    var help = Files.writeString(bin.resolve("shcntx_ru.hbk"), "first");
+
+    try (var grabbers = mockStatic(PlatformContextGrabber.class)) {
+      grabbers.when(() -> PlatformContextGrabber.fromPlatformBin(bin)).thenReturn(grabber);
+      var factory = new PlatformContextProviderFactory(configuration);
+      ReflectionTestUtils.setField(factory, ENABLED_FIELD, true);
+      var first = factory.create().orElseThrow().diagnosticsFingerprint();
+      assertThat(first).hasSize(64);
+      assertThat(factory.create().orElseThrow().diagnosticsFingerprint()).isEqualTo(first);
+
+      Files.writeString(help, "second");
+      assertThat(factory.create().orElseThrow().diagnosticsFingerprint()).isNotEqualTo(first);
     }
   }
 }

@@ -21,6 +21,8 @@
  */
 package com.github._1c_syntax.bsl.languageserver.configuration;
 
+import com.github._1c_syntax.bsl.languageserver.utils.WorkspaceInput;
+
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
@@ -64,6 +66,11 @@ public class LanguageServerConfigurationFactory {
   public LanguageServerConfiguration createConfiguration(Path workspaceRoot) {
     // Spring создаёт prototype bean — AOP аспекты работают
     var config = configurationProvider.getObject();
+    var external = WorkspaceInput.forWorkspace(workspaceRoot);
+    if (external != null) {
+      config.loadWorkspaceConfiguration(external, defaultConfigFileName);
+      return config;
+    }
 
     // 1. Если задан полный путь к конфигурации (не просто имя файла)
     var configFile = new File(defaultConfigFileName);

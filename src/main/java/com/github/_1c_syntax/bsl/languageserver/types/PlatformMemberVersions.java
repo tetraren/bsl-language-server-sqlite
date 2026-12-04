@@ -80,7 +80,7 @@ public class PlatformMemberVersions {
     if (explicit != null) {
       return explicit;
     }
-    return documentContext.getServerContext().getConfiguration().getCompatibilityMode();
+    return documentContext.getServerContext().configurationSettings().getCompatibilityMode();
   }
 
   /**

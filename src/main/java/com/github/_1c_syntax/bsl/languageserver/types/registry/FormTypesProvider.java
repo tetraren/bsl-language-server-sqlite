@@ -21,6 +21,7 @@
  */
 package com.github._1c_syntax.bsl.languageserver.types.registry;
 
+import com.github._1c_syntax.bsl.languageserver.context.MdoRefBuilder;
 import com.github._1c_syntax.bsl.languageserver.configuration.Language;
 import com.github._1c_syntax.bsl.languageserver.context.FileType;
 import com.github._1c_syntax.bsl.languageserver.infrastructure.WorkspaceScope;
@@ -56,8 +57,10 @@ import com.github._1c_syntax.bsl.mdo.storage.form.FormEventHandlerOwner;
 import com.github._1c_syntax.bsl.mdo.storage.form.FormDataPathOwner;
 import com.github._1c_syntax.bsl.mdo.storage.form.FormElement;
 import com.github._1c_syntax.bsl.mdo.storage.form.FormElementOwner;
+import com.github._1c_syntax.bsl.types.MdoReference;
 import com.github._1c_syntax.bsl.mdo.storage.FormData;
 import com.github._1c_syntax.bsl.types.MultiLanguageString;
+import com.github._1c_syntax.utils.Lazy;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.jspecify.annotations.Nullable;
@@ -75,6 +78,9 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.stream.Stream;
 
@@ -174,14 +180,51 @@ public class FormTypesProvider {
   private final FormParametersRegistrar formParameters;
   private final StructureParameterFieldsRegistrar structureParameterFields;
 
+  private static final int MAX_RESIDENT_FORMS = 32;
+
+  private static final Set<String> FORM_TYPE_FAMILIES = Set.of(
+    "формаклиентскогоприложения", "clientapplicationform",
+    "форма", "form",
+    "всеэлементыформы", "formallitems",
+    "элементыформы", "controls",
+    "командыформы", "formcommands",
+    "таблицаформы", "formtable",
+    "данныеформыструктура", "formdatastructure",
+    "данныеформыколлекция", "formdatacollection",
+    "данныеформыэлементколлекции", "formdatacollectionitem",
+    "данныеформыдерево", "formdatatree",
+    "данныеформыэлементдерева", "formdatatreeitem",
+    "данныеформыструктурасколлекцией", "formdatastructureandcollection"
+  );
+
   /** Уже обработанные формы — защита от повторной регистрации источников. */
-  private final Set<TypeRef> registeredForms = new HashSet<>();
+  private final Set<TypeRef> registeredForms = ConcurrentHashMap.newKeySet();
+  private final Map<MdoReference, LazyForm> lazyForms = new ConcurrentHashMap<>();
+  private final Map<TypeRef, FormRegistration> registeredFormData = new ConcurrentHashMap<>();
+  private final ConcurrentLinkedQueue<TypeRef> residentOrder = new ConcurrentLinkedQueue<>();
+  private final Object[] formLocks = createFormLocks();
+  private volatile @Nullable Consumer<TypeRef> onFormRegistered;
+
+  private record LazyForm(Form form, @Nullable MD owner) {
+  }
+
+  private record FormRegistration(TypeRef formRef, @Nullable TypeRef moduleRef, String suffixRu,
+                                  List<TypeRef> ownedTypes, List<String> ownedAliases) {
+  }
+
+  private static Object[] createFormLocks() {
+    var locks = new Object[64];
+    for (int i = 0; i < locks.length; i++) {
+      locks[i] = new Object();
+    }
+    return locks;
+  }
 
   /**
    * Корень конфигурации, чьи формы регистрируются. Нужен только на регистрации —
    * узнать, назначена ли общая форма основной формой самой конфигурации.
    */
-  private @Nullable CF configuration;
+  private volatile @Nullable CF configuration;
 
   /** Тип на вид элемента формы: база + расширение вида (см. {@link #registerItemKindTypes}). */
 
@@ -210,16 +253,203 @@ public class FormTypesProvider {
    *                        (см. {@link com.github._1c_syntax.bsl.languageserver.context.ServerContext#getScriptVariantLanguage()}).
    */
   public void register(CF configuration, Iterable<MD> children, Language projectLanguage) {
-    this.configuration = configuration;
-    formItemTypes.registerItemKindTypes();
-    // Раньше самих форм: правка ложится на типы-расширения, а формы разбирают их
-    // контракты событий уже готовыми.
-    structureParameterFields.register(projectLanguage);
+    prepare(configuration, projectLanguage);
     var count = 0;
     for (var md : children) {
       count += registerFormsOf(md);
     }
     LOGGER.debug("Form types registered: {}", count);
+  }
+
+  /**
+   * Индексирует формы конфигурации для ленивой регистрации по первому обращению —
+   * без чтения {@code Form.form}/{@code Form.xml} и без создания типов для неиспользуемых форм.
+   */
+  public void registerLazy(CF configuration, Iterable<MD> children, Language projectLanguage) {
+    prepare(configuration, projectLanguage);
+    int count = 0;
+    for (var md : children) {
+      if (md instanceof CommonForm commonForm) {
+        lazyForms.put(commonForm.getMdoReference(), new LazyForm(commonForm, null));
+        count++;
+      } else if (md instanceof FormOwner formOwner) {
+        for (var form : formOwner.getForms()) {
+          lazyForms.put(form.getMdoReference(), new LazyForm(form, md));
+          count++;
+        }
+      }
+    }
+    if (count > 0) {
+      typeRegistry.useLazyFormLoader(this::ensureRegisteredByName);
+      formAttributeTypeIndex.useLazyLoader(ref -> ensureRegisteredByName(ref.qualifiedName()));
+      formHandlerRoleIndex.useLazyLoader(ref -> ensureRegisteredByName(ref.qualifiedName()));
+    }
+    LOGGER.debug("Form types indexed lazily: {}", count);
+  }
+
+  void useOnFormRegistered(Consumer<TypeRef> listener) {
+    onFormRegistered = listener;
+  }
+
+  void ensureRegistered(Form form) {
+    var entry = lazyForms.get(form.getMdoReference());
+    if (entry != null) {
+      ensureRegistered(entry.form(), entry.owner());
+    }
+  }
+
+  private void ensureRegisteredByName(String name) {
+    if (lazyForms.isEmpty()) {
+      return;
+    }
+    var separator = name.indexOf('.');
+    if (separator <= 0) {
+      return;
+    }
+    var reference = lazyFormReference(name, separator);
+    if (reference == null) {
+      return;
+    }
+    var entry = lazyForms.get(reference);
+    if (entry != null) {
+      ensureRegistered(entry.form(), entry.owner());
+    }
+  }
+
+  private void ensureRegistered(Form form, @Nullable MD owner) {
+    var suffixRu = FormPlatformTypes.mdoSuffixRu(form);
+    if (suffixRu.isBlank()) {
+      return;
+    }
+    var kind = FormKind.of(form.getFormType());
+    var formRef = typeRegistry.intern(com.github._1c_syntax.bsl.languageserver.types.model.TypeKind.CONFIGURATION,
+      kind.baseTypeRu() + "." + suffixRu);
+    if (registeredForms.contains(formRef)) {
+      return;
+    }
+    boolean registeredNow = false;
+    TypeRef moduleRef = kind == FormKind.ORDINARY
+      ? typeRegistry.intern(com.github._1c_syntax.bsl.languageserver.types.model.TypeKind.CONFIGURATION,
+        moduleTypeQualifiedName(form))
+      : null;
+    var lock = formLocks[Math.floorMod(formRef.hashCode(), formLocks.length)];
+    synchronized (lock) {
+      if (registeredForms.contains(formRef)) {
+        return;
+      }
+      var recorder = new TypeRegistry.FormTypeRecorder();
+      typeRegistry.runWithoutGlobalEpochBump(() ->
+        typeRegistry.recordFormTypes(recorder, () -> registerForm(form, owner)));
+      if (registeredForms.contains(formRef)) {
+        if (!recorder.refs.contains(formRef)) {
+          recorder.recordType(formRef);
+          recorder.recordAlias(formRef.qualifiedName());
+        }
+        if (moduleRef != null && !recorder.refs.contains(moduleRef)) {
+          recorder.recordType(moduleRef);
+          recorder.recordAlias(moduleRef.qualifiedName());
+        }
+        registeredFormData.put(formRef, new FormRegistration(
+          formRef, moduleRef, suffixRu, List.copyOf(recorder.refs), List.copyOf(recorder.aliases)));
+        residentOrder.offer(formRef);
+        registeredNow = true;
+      }
+    }
+    if (registeredNow) {
+      var listener = onFormRegistered;
+      if (listener != null) {
+        listener.accept(moduleRef != null ? moduleRef : formRef);
+      }
+      evictExcessForms(formRef);
+    }
+  }
+
+  private void evictExcessForms(TypeRef keep) {
+    if (lazyForms.isEmpty()) {
+      return;
+    }
+    int attempts = 0;
+    while (registeredForms.size() > MAX_RESIDENT_FORMS && attempts++ < 8) {
+      var victim = residentOrder.poll();
+      if (victim == null) {
+        return;
+      }
+      if (victim.equals(keep)) {
+        residentOrder.offer(victim);
+        return;
+      }
+      var lock = formLocks[Math.floorMod(victim.hashCode(), formLocks.length)];
+      synchronized (lock) {
+        var registration = registeredFormData.remove(victim);
+        if (registration == null) {
+          continue;
+        }
+        registeredForms.remove(victim);
+        formAttributeTypeIndex.unregister(registration.formRef());
+        formHandlerRoleIndex.unregister(registration.formRef());
+        if (registration.moduleRef() != null) {
+          formHandlerRoleIndex.unregister(registration.moduleRef());
+        }
+        formDataTypes.unregisterFormOwned(registration.ownedTypes(), registration.suffixRu());
+        typeRegistry.unregisterFormTypes(registration.ownedTypes(), registration.ownedAliases());
+      }
+    }
+  }
+
+  private static @Nullable MdoReference lazyFormReference(String name, int separator) {
+    var family = name.substring(0, separator).toLowerCase(Locale.ROOT);
+    if (!FORM_TYPE_FAMILIES.contains(family)) {
+      return null;
+    }
+    var end = name.endsWith(MODULE_SUFFIX) ? name.length() - MODULE_SUFFIX.length() : name.length();
+    var rest = name.substring(separator + 1, end);
+    if (rest.isEmpty()) {
+      return null;
+    }
+    var candidate = extractFormMdoCandidate(rest);
+    return MdoRefBuilder.parseMetadataReference(candidate).orElse(null);
+  }
+
+  private static String extractFormMdoCandidate(String rest) {
+    var firstDot = rest.indexOf('.');
+    if (firstDot <= 0) {
+      return rest;
+    }
+    var head = rest.substring(0, firstDot);
+    int maxSegments = head.equalsIgnoreCase("ОбщаяФорма") || head.equalsIgnoreCase("CommonForm") ? 2 : 4;
+    int pos = firstDot;
+    for (int segments = 1; segments < maxSegments; segments++) {
+      int next = rest.indexOf('.', pos + 1);
+      if (next < 0) {
+        return rest;
+      }
+      pos = next;
+    }
+    return rest.substring(0, pos);
+  }
+
+  void register(CF configuration, Form form, @Nullable MD owner, Language projectLanguage) {
+    prepare(configuration, projectLanguage);
+    registerForm(form, owner);
+  }
+
+  private void prepare(CF configuration, Language projectLanguage) {
+    if (this.configuration == null) {
+      formItemTypes.registerItemKindTypes();
+      structureParameterFields.register(projectLanguage);
+    }
+    this.configuration = configuration;
+  }
+
+  static Optional<MdoReference> snapshotFormReference(String name, int separator) {
+    var family = name.substring(0, separator);
+    for (var kind : FormKind.values()) {
+      if (family.equalsIgnoreCase(kind.baseTypeRu()) || family.equalsIgnoreCase(kind.baseTypeEn())) {
+        var end = name.endsWith(MODULE_SUFFIX) ? name.length() - MODULE_SUFFIX.length() : name.length();
+        return MdoRefBuilder.parseMetadataReference(name.substring(separator + 1, end));
+      }
+    }
+    return Optional.empty();
   }
 
   /**
@@ -249,7 +479,7 @@ public class FormTypesProvider {
     var formRef = typeFactory.registerWithAlias(
       kind.baseTypeRu() + "." + suffixRu,
       kind.baseTypeEn() + "." + FormPlatformTypes.mdoSuffixEn(form));
-    if (!registeredForms.add(formRef)) {
+    if (registeredForms.contains(formRef)) {
       return false;
     }
 
@@ -288,10 +518,9 @@ public class FormTypesProvider {
       () -> FormPlatformTypes.concat(
         buildEventMembers(collectHandlers(form, kind, baseRef, extensionRef), FormPlatformTypes.ownerName(form)),
         formParameters.buildCommandHandlers(data.getCommands())), FileType.BSL);
-    // Роли считаются сразу: имена дешевле членов (в реестр не ходим), а знать, кем
-    // объявлен обработчик, нужно снаружи системы типов — стандартным областям модуля
-    // и hover'у.
-    var handlerRoles = collectHandlerRoles(data);
+    // Роли нужны диагностике областей модуля и подсказкам. Обе разновидности
+    // типа обычной формы используют одно вычисление.
+    var handlerRoles = new Lazy<>(() -> Map.copyOf(collectHandlerRoles(data)));
     formHandlerRoleIndex.register(formRef, handlerRoles);
     if (kind == FormKind.ORDINARY) {
       // За модулем обычной формы стоит отдельный тип (см. registerModuleType), и именно
@@ -310,6 +539,7 @@ public class FormTypesProvider {
     typeRegistry.registerMemberOverride(formRef,
       () -> buildSelfMembers(kind, formRef, itemsRef, parametersRef, commandsRef, null), FileType.BSL);
     registerModuleType(form, kind, formRef, itemsRef, parametersRef, commandsRef, owner);
+    registeredForms.add(formRef);
     return true;
   }
 

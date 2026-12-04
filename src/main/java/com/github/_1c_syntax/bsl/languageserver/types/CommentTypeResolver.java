@@ -105,7 +105,10 @@ public class CommentTypeResolver implements VariableTypeSource {
     if (description == null) {
       return TypeSet.EMPTY;
     }
-    var owner = variable.getOwner();
+    return resolve(description, variable.getOwner(), fileType);
+  }
+
+  public TypeSet resolve(VariableDescription description, DocumentContext owner, FileType fileType) {
     var trailing = description.getTrailingDescription().orElse(null);
     if (trailing != null) {
       var fromTrailing = typesOfComment(trailing.getTypes(), trailing.getLinks(), owner, fileType);

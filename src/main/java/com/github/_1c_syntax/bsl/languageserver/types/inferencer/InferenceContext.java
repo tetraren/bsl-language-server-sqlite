@@ -136,7 +136,11 @@ final class InferenceContext {
 
   /** Новый расчёт приближения с общими метаданными, но без прежних значений типов и потока. */
   InferenceContext forRefinement() {
-    return new InferenceContext(documentContext, null, new ContextualReturnCache(), compilation);
+    var result = new InferenceContext(documentContext, null, new ContextualReturnCache(), compilation);
+    result.visited.addAll(visited);
+    result.inProgress.putAll(inProgress);
+    result.depth = depth;
+    return result;
   }
 
   /** Состояние одного вложенного расчёта; признаки его неполноты не наследуются от соседних вызовов. */

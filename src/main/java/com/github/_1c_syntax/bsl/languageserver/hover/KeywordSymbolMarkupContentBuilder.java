@@ -56,7 +56,10 @@ public class KeywordSymbolMarkupContentBuilder implements MarkupContentBuilder {
 
   @Override
   public MarkupContent getContent(Reference reference) {
-    var symbol = (KeywordSymbol) reference.symbol();
+    return getContent((KeywordSymbol) reference.symbol());
+  }
+
+  public MarkupContent getContent(KeywordSymbol symbol) {
     var label = resources.getResourceString(getClass(), "keywordLabel");
     var markdown = "```bsl\n" + symbol.getName() + "\n```\n\n_" + label + "_\n\n" + symbol.getDescription();
     return new MarkupContent(MarkupKind.MARKDOWN, markdown);

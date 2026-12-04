@@ -133,7 +133,7 @@ public final class CompletionContextRanker {
     }
     var hint = member.kind() == MemberKind.METHOD
       ? new CompletionMethodHint() : null;
-    var rank = hint != null && member.sourceSymbol() instanceof MethodSymbol
+    var rank = hint != null && member.hasSourceMethod()
       ? evaluation.rankDotSourceMember(item.getLabel(), member, hint)
       : evaluation.rankDotMember(item.getLabel(), member, hint);
     remember(item, rank);

@@ -150,6 +150,33 @@ class MainApplicationModeTest {
   }
 
   @Test
+  void persistentCacheOptionsAppliedBeforeSpring() {
+    var oldEnabled = System.getProperty("bsl.index.enabled");
+    var oldRevision = System.getProperty("bsl.index.revision");
+    try {
+      MainApplication.applyPersistentCacheOptions(new String[]{"--persistent-cache", "--cache-revision", "rev-1"});
+      assertThat(System.getProperty("bsl.index.enabled")).isEqualTo("true");
+      assertThat(System.getProperty("bsl.index.revision")).isEqualTo("rev-1");
+
+      MainApplication.applyPersistentCacheOptions(
+        new String[]{"mcp", "--persistent-cache=false", "--cache-revision=rev-2"});
+      assertThat(System.getProperty("bsl.index.enabled")).isEqualTo("false");
+      assertThat(System.getProperty("bsl.index.revision")).isEqualTo("rev-2");
+    } finally {
+      if (oldEnabled == null) {
+        System.clearProperty("bsl.index.enabled");
+      } else {
+        System.setProperty("bsl.index.enabled", oldEnabled);
+      }
+      if (oldRevision == null) {
+        System.clearProperty("bsl.index.revision");
+      } else {
+        System.setProperty("bsl.index.revision", oldRevision);
+      }
+    }
+  }
+
+  @Test
   void mcpEndpointPathAppliedOnlyForMcpHttp() {
     System.clearProperty(MCP_ENDPOINT_PROPERTY);
     try {

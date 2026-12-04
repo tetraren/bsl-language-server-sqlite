@@ -175,6 +175,13 @@ public class ExecutorConfiguration {
     return executor;
   }
 
+  private static int poolParallelism() {
+    if (System.getProperty("java.util.concurrent.ForkJoinPool.common.parallelism") != null) {
+      return ForkJoinPool.getCommonPoolParallelism();
+    }
+    return Math.max(1, Runtime.getRuntime().availableProcessors());
+  }
+
   private static ExecutorService createWorkspaceForkJoinPool(String prefix) {
     var workspaceUri = WorkspaceContextHolder.get();
     if (workspaceUri == null) {
@@ -183,7 +190,7 @@ public class ExecutorConfiguration {
     var workspaceName = Optional.ofNullable(WorkspaceContextHolder.getName())
       .orElse("default");
     var factory = new WorkspaceAwareFJWTFactory(workspaceUri, workspaceName, prefix);
-    var pool = new ForkJoinPool(ForkJoinPool.getCommonPoolParallelism(), factory, null, true);
+    var pool = new ForkJoinPool(poolParallelism(), factory, null, true);
     return new ContextPropagatingExecutorService(pool);
   }
 
@@ -194,7 +201,7 @@ public class ExecutorConfiguration {
     }
     var workspaceName = Optional.ofNullable(WorkspaceContextHolder.getName())
       .orElse("default");
-    var parallelism = ForkJoinPool.getCommonPoolParallelism();
+    var parallelism = poolParallelism();
     var factory = new NamedThreadFactory(prefix + workspaceName + "-");
     var pool = new ThreadPoolExecutor(
       parallelism, parallelism,
@@ -207,7 +214,7 @@ public class ExecutorConfiguration {
 
   private static ExecutorService createSharedForkJoinExecutorService(String threadNamePrefix) {
     var factory = new NamedForkJoinWorkerThreadFactory(threadNamePrefix);
-    var pool = new ForkJoinPool(ForkJoinPool.getCommonPoolParallelism(), factory, null, true);
+    var pool = new ForkJoinPool(poolParallelism(), factory, null, true);
     return new ContextPropagatingExecutorService(pool);
   }
 

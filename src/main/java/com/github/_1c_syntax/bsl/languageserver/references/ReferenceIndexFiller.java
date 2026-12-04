@@ -34,7 +34,10 @@ import com.github._1c_syntax.bsl.languageserver.context.symbol.SourceDefinedSymb
 import com.github._1c_syntax.bsl.languageserver.context.symbol.SymbolTree;
 import com.github._1c_syntax.bsl.languageserver.context.symbol.VariableSymbol;
 import com.github._1c_syntax.bsl.languageserver.references.model.OccurrenceType;
+import com.github._1c_syntax.bsl.languageserver.references.model.ReferenceDatabase;
+import com.github._1c_syntax.bsl.languageserver.references.model.Symbol;
 import com.github._1c_syntax.bsl.languageserver.references.model.SymbolOccurrence;
+import com.github._1c_syntax.bsl.languageserver.types.DocumentTypeSnapshot;
 import com.github._1c_syntax.bsl.languageserver.types.oscript.OScriptLibraryIndex;
 import com.github._1c_syntax.bsl.languageserver.types.registry.GlobalScopeProvider;
 import com.github._1c_syntax.bsl.languageserver.context.MdoRefBuilder;
@@ -61,6 +64,12 @@ import org.jspecify.annotations.Nullable;
 import org.springframework.context.event.EventListener;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
+
+import jdk.jfr.Category;
+import jdk.jfr.Event;
+import jdk.jfr.Label;
+import jdk.jfr.Name;
+import jdk.jfr.StackTrace;
 
 import java.net.URI;
 import java.util.ArrayList;
@@ -93,11 +102,14 @@ public class ReferenceIndexFiller {
     ModuleType.UNKNOWN
   );
 
+  @org.springframework.beans.factory.annotation.Autowired
+  private org.springframework.beans.factory.ObjectProvider<com.github._1c_syntax.bsl.languageserver.types.inferencer.ExpressionTypeInferencer> typeInferencer;
   private final ReferenceIndex index;
   private final LanguageServerConfiguration configuration;
   private final OScriptLibraryIndex oScriptLibraryIndex;
   private final GlobalScopeProvider globalScopeProvider;
   private final SelfMemberResolver selfMemberResolver;
+  private final DocumentTypeSnapshot documentTypes;
 
   /**
    * Документы, для которых индексация дошла до конца. Незавершённая (упавшая на обходе)
@@ -105,6 +117,39 @@ public class ReferenceIndexFiller {
    * даже если содержимое с тех пор не менялось.
    */
   private final Set<URI> filled = ConcurrentHashMap.newKeySet();
+  private final ThreadLocal<ColdWrite> coldWrite = new ThreadLocal<>();
+
+  private static final class ColdWrite {
+    private final DocumentContext document;
+    private ReferenceDatabase.@Nullable PreparedDocument data;
+
+    private ColdWrite(DocumentContext document) {
+      this.document = document;
+    }
+  }
+
+  /** Capture detached index values while the caller owns the document write lock. */
+  public ReferenceDatabase.@Nullable PreparedDocument prepareAfterRebuild(DocumentContext document, Runnable rebuild) {
+    var previous = coldWrite.get();
+    var pending = new ColdWrite(document);
+    coldWrite.set(pending);
+    try {
+      rebuild.run();
+    } finally {
+      if (previous == null) {
+        coldWrite.remove();
+      } else {
+        coldWrite.set(previous);
+      }
+    }
+    if (pending.data != null) {
+      var uri = document.getUri();
+      if (document.getServerContext().getDocumentNoLock(uri) != document || !pending.data.matches(document)) {
+        throw new IllegalStateException("Document changed during index build: " + uri);
+      }
+    }
+    return pending.data;
+  }
 
   // Порядок 200 — ПОСЛЕ ConfigurationModuleMembersProvider и OScriptModuleMembersProvider
   // с порядком 100: они наполняют moduleTypeRefByUri, от которого зависит self-member проход
@@ -115,7 +160,10 @@ public class ReferenceIndexFiller {
   @EventListener
   public void handleEvent(DocumentContextContentChangedEvent event) {
     var documentContext = event.getSource();
-    if (!event.isContentChanged() && filled.contains(documentContext.getUri())) {
+    var server = documentContext.getServerContext();
+    var disk = server == null ? null : server.getReferenceDatabase();
+    if (!event.isContentChanged() && (disk == null ? filled.contains(documentContext.getUri())
+        : disk.contains(documentContext.getUri()))) {
       // Тот же самый текст разобран заново, а вхождения по нему уже собраны — индекс актуален.
       return;
     }
@@ -154,6 +202,11 @@ public class ReferenceIndexFiller {
       return;
     }
     filled.remove(event.getUri());
+    var database = event.getSource().getReferenceDatabase();
+    if (database != null) {
+      database.remove(event.getUri());
+      return;
+    }
     index.clearReferences(event.getUri());
   }
 
@@ -177,15 +230,15 @@ public class ReferenceIndexFiller {
   @EventListener
   public void handleEvent(ConfigurationTypesRegisteredEvent event) {
     var serverContext = event.getSource();
-    for (var documentContext : serverContext.getDocuments().values()) {
-      var uri = documentContext.getUri();
-      if (!filled.contains(uri) || globalScopeProvider.moduleTypeRefByUri(uri).isEmpty()) {
+    for (var uri : filled) {
+      if (globalScopeProvider.moduleTypeRefByUri(uri).isEmpty()) {
         continue;
       }
       var lock = serverContext.getDocumentLock(uri);
       lock.readLock().lock();
       try {
-        if (serverContext.getDocumentState(documentContext) == DocumentState.WITH_CONTENT) {
+        var documentContext = serverContext.getDocumentNoLock(uri);
+        if (documentContext != null && serverContext.getDocumentState(documentContext) == DocumentState.WITH_CONTENT) {
           fill(documentContext);
         } else {
           filled.remove(uri);
@@ -205,46 +258,118 @@ public class ReferenceIndexFiller {
    * прежнее содержимое индекса остаётся нетронутым.
    */
   public void fill(DocumentContext documentContext) {
-    var batch = new ArrayList<SymbolOccurrence>();
-    var sink = new BatchingSink(batch);
+    var server = documentContext.getServerContext();
+    var batch = collectOccurrences(documentContext, server.isPersistentCacheEnabled());
+    var database = server.getReferenceDatabase();
+    if (database == null) {
+      index.replaceReferences(documentContext.getUri(), batch);
+    } else {
+      var type = database.isBuilding() ? documentTypes.capture(documentContext) : null;
+      var prepared = database.prepare(documentContext, batch,
+        typeInferencer.getObject().snapshotReturnTypes(documentContext), type);
+      var pending = coldWrite.get();
+      if (pending != null && pending.document == documentContext) {
+        pending.data = prepared;
+        return;
+      }
+      database.replace(prepared);
+    }
+    filled.add(documentContext.getUri());
+  }
+
+  private List<SymbolOccurrence> collectOccurrences(DocumentContext documentContext, boolean persistent) {
+    var timing = new CollectReferencesEvent();
+    boolean recording = timing.isEnabled();
+    if (recording) {
+      timing.begin();
+    }
+    var sink = new BatchingSink(persistent);
     var documentContextAst = documentContext.getAst();
-    new MethodSymbolReferenceIndexFinder(documentContext, sink).visitFile(documentContextAst);
-    new VariableSymbolReferenceIndexFinder(documentContext, sink).visitFile(documentContextAst);
+    // All visitors see the same document revision under its lock.
+    var source = new OccurrenceSource(documentContext.getSymbolTree(), documentContext.getUri(),
+      documentContext.getMdoRef(), documentContext.getModuleType());
+    new MethodSymbolReferenceIndexFinder(documentContext, source, sink).visitFile(documentContextAst);
+    new VariableSymbolReferenceIndexFinder(documentContext, source, sink).visitFile(documentContextAst);
     // Неквалифицированные self-члены (реквизиты/платформенные методы self-типа модуля)
     // индексируются только если у модуля вообще есть self-тип — иначе проход впустую.
     if (globalScopeProvider.moduleTypeRefByUri(documentContext.getUri()).isPresent()) {
-      new SelfMemberReferenceIndexFinder(documentContext, sink).visitFile(documentContextAst);
+      new SelfMemberReferenceIndexFinder(documentContext, source, sink).visitFile(documentContextAst);
     }
-    index.replaceReferences(documentContext.getUri(), batch);
-    filled.add(documentContext.getUri());
+    if (recording) {
+      timing.occurrences = sink.batch.size();
+      timing.commit();
+    }
+    return sink.batch;
+  }
+
+  private record OccurrenceSource(SymbolTree tree, URI uri, String mdoRef, ModuleType moduleType) {}
+
+  @Name("bsl.ReferenceCollection")
+  @Label("Collect document references")
+  @Category("BSL Language Server")
+  @StackTrace(false)
+  private static final class CollectReferencesEvent extends Event {
+    @Label("Occurrences")
+    int occurrences;
   }
 
   /**
    * Приёмник обращений к символам, найденных файндерами при обходе AST:
    * копит построенные вхождения в буфер для последующей атомарной публикации.
    */
-  @RequiredArgsConstructor
   private final class BatchingSink {
 
-    private final List<SymbolOccurrence> batch;
+    private final List<SymbolOccurrence> batch = new ArrayList<>();
+    private final @Nullable Map<Symbol, Symbol> documentKeys;
+    private final @Nullable Map<String, String> documentNames;
+
+    private BatchingSink(boolean persistent) {
+      documentKeys = persistent ? new HashMap<>() : null;
+      documentNames = persistent ? new HashMap<>() : null;
+    }
+
+    private String canonical(String name) {
+      if (documentNames == null) {
+        return name;
+      }
+      var lower = name.toLowerCase(Locale.ENGLISH);
+      return documentNames.computeIfAbsent(lower, key -> key);
+    }
 
     void addMethodCall(URI uri, String mdoRef, ModuleType moduleType, String symbolName, Range range) {
-      batch.add(index.methodCallOccurrence(uri, mdoRef, moduleType, symbolName, range));
+      var key = documentNames == null
+        ? index.methodKey(mdoRef, moduleType, symbolName)
+        : new Symbol(mdoRef, moduleType, "", SymbolKind.Method, canonical(symbolName));
+      add(OccurrenceType.REFERENCE, key, uri, range);
     }
 
     void addModuleReference(URI uri, String mdoRef, ModuleType moduleType, Range range) {
-      batch.add(index.moduleReferenceOccurrence(uri, mdoRef, moduleType, range));
+      var key = documentNames == null
+        ? index.moduleKey(mdoRef, moduleType)
+        : new Symbol(mdoRef, moduleType, "", SymbolKind.Module,
+          canonical(com.github._1c_syntax.bsl.languageserver.context.symbol.ModuleSymbol.nameOf(mdoRef, moduleType)));
+      add(OccurrenceType.REFERENCE, key, uri, range);
     }
 
     void addVariableUsage(URI uri, String mdoRef, ModuleType moduleType, String methodName,
                           String variableName, Range range, OccurrenceType occurrenceType) {
-      batch.add(index.variableOccurrence(uri, mdoRef, moduleType, methodName, variableName, range, occurrenceType));
+      var key = documentNames == null
+        ? index.variableKey(mdoRef, moduleType, methodName, variableName)
+        : new Symbol(mdoRef, moduleType, canonical(methodName), SymbolKind.Variable, canonical(variableName));
+      add(occurrenceType, key, uri, range);
     }
 
     void addSelfMemberUsage(URI uri, String mdoRef, ModuleType moduleType, SymbolKind symbolKind,
                             String name, Range range) {
-      batch.add(index.selfMemberOccurrence(
-        uri, mdoRef, moduleType, symbolKind, name, range, OccurrenceType.REFERENCE));
+      var key = documentNames == null
+        ? index.selfMemberKey(mdoRef, moduleType, symbolKind, name)
+        : new Symbol(mdoRef, moduleType, ReferenceIndex.SELF_MEMBER_SCOPE, symbolKind, canonical(name));
+      add(OccurrenceType.REFERENCE, key, uri, range);
+    }
+
+    private void add(OccurrenceType type, Symbol key, URI uri, Range range) {
+      var symbol = documentKeys == null ? key.intern() : documentKeys.computeIfAbsent(key, candidate -> candidate);
+      batch.add(SymbolOccurrence.of(type, symbol, uri, range));
     }
   }
 
@@ -252,6 +377,7 @@ public class ReferenceIndexFiller {
   private class MethodSymbolReferenceIndexFinder extends BSLParserBaseVisitor<ParserRuleContext> {
 
     private final DocumentContext documentContext;
+    private final OccurrenceSource source;
     private final BatchingSink sink;
     private Set<String> commonModuleMdoRefFromSubParams = Collections.emptySet();
 
@@ -311,12 +437,12 @@ public class ReferenceIndexFiller {
 
     @Override
     public ParserRuleContext visitGlobalMethodCall(BSLParser.GlobalMethodCallContext ctx) {
-      var mdoRef = documentContext.getMdoRef();
-      var moduleType = documentContext.getModuleType();
+      var mdoRef = source.mdoRef();
+      var moduleType = source.moduleType();
       var methodName = ctx.methodName().getStart();
       var methodNameText = methodName.getText();
 
-      documentContext.getSymbolTree().getMethodSymbol(methodNameText)
+      source.tree().getMethodSymbol(methodNameText)
         .ifPresent(methodSymbol -> addMethodCall(mdoRef, moduleType, methodNameText, Ranges.create(methodName)));
 
       addHandlerAttachedByName(methodNameText, ctx.doCall());
@@ -348,7 +474,7 @@ public class ReferenceIndexFiller {
       if (parameters.size() <= index.getAsInt()) {
         return;
       }
-      addCallbackMethodCall(parameters.get(index.getAsInt()), documentContext.getMdoRef());
+      addCallbackMethodCall(parameters.get(index.getAsInt()), source.mdoRef());
     }
 
     @Override
@@ -399,9 +525,8 @@ public class ReferenceIndexFiller {
 
     private void checkCall(String mdoRef, Token methodName) {
       var methodNameText = Strings.trimQuotes(methodName.getText());
-      final var mdoConfiguration = documentContext.getServerContext().getConfiguration();
-      var modules = mdoConfiguration.mdoModuleTypes(mdoRef);
-      for (ModuleType moduleType : modules.keySet()) {
+      var modules = documentContext.getServerContext().documentModuleTypes(mdoRef);
+      for (ModuleType moduleType : modules) {
         if (!DEFAULT_MODULE_TYPES.contains(moduleType)
           || (moduleType == ModuleType.CommonModule && commonModuleMdoRefFromSubParams.contains(mdoRef))) {
           continue;
@@ -438,7 +563,7 @@ public class ReferenceIndexFiller {
       var ctor = libraryClassConstructor(libUri.get());
       if (ctor.isPresent()) {
         sink.addMethodCall(
-          documentContext.getUri(),
+          source.uri(),
           libMdoRef,
           moduleType,
           ctor.get().getName(),
@@ -446,7 +571,7 @@ public class ReferenceIndexFiller {
         );
       } else {
         sink.addModuleReference(
-          documentContext.getUri(),
+          source.uri(),
           libMdoRef,
           moduleType,
           range
@@ -484,7 +609,7 @@ public class ReferenceIndexFiller {
 
       // Ссылка на сам identifier модуля — нужна для go-to-definition без точки.
       sink.addModuleReference(
-        documentContext.getUri(),
+        source.uri(),
         libMdoRef,
         moduleType,
         Ranges.create(identifier)
@@ -527,7 +652,7 @@ public class ReferenceIndexFiller {
         .findCommonModule(identifierText)
         .ifPresent(commonModule ->
           sink.addModuleReference(
-            documentContext.getUri(),
+            source.uri(),
             commonModule.getMdoReference().getMdoRef(),
             ModuleType.CommonModule,
             Ranges.create(identifier)
@@ -536,7 +661,7 @@ public class ReferenceIndexFiller {
     }
 
     private void addMethodCall(String mdoRef, ModuleType moduleType, String methodName, Range range) {
-      sink.addMethodCall(documentContext.getUri(), mdoRef, moduleType, methodName, range);
+      sink.addMethodCall(source.uri(), mdoRef, moduleType, methodName, range);
     }
 
     /**
@@ -572,13 +697,13 @@ public class ReferenceIndexFiller {
         return;
       }
       Methods.getMethodName(methodName).ifPresent((Token methodNameToken) -> {
-        if (!mdoRef.equals(documentContext.getMdoRef())) {
+        if (!mdoRef.equals(source.mdoRef())) {
           checkCall(mdoRef, methodNameToken);
         }
 
         addMethodCall(
           mdoRef,
-          documentContext.getModuleType(),
+          source.moduleType(),
           Strings.trimQuotes(methodName.getText()),
           Ranges.create(methodName)
         );
@@ -596,7 +721,7 @@ public class ReferenceIndexFiller {
       return complexIdentifierContext1
         .filter(Predicate.not(Modules::isThisObject))
         .map(complexIdentifier -> MdoRefBuilder.getMdoRef(documentContext, complexIdentifier))
-        .orElse(documentContext.getMdoRef());
+        .orElse(source.mdoRef());
     }
 
     private Set<String> calcParams(BSLParser.@Nullable ParamListContext paramList) {
@@ -619,6 +744,7 @@ public class ReferenceIndexFiller {
   private class VariableSymbolReferenceIndexFinder extends BSLParserBaseVisitor<ParserRuleContext> {
 
     private final DocumentContext documentContext;
+    private final OccurrenceSource source;
     private final BatchingSink sink;
     @SuppressWarnings("NullAway.Init")
     private @Nullable SourceDefinedSymbol currentScope;
@@ -626,8 +752,9 @@ public class ReferenceIndexFiller {
     /** variable name (lowercase) → URI .os-файла library-класса, на экземпляр которого переменная инициализирована. */
     private final Map<String, String> variableToLibraryClassUriMap = new HashMap<>();
 
-    private VariableSymbolReferenceIndexFinder(DocumentContext documentContext, BatchingSink sink) {
+    private VariableSymbolReferenceIndexFinder(DocumentContext documentContext, OccurrenceSource source, BatchingSink sink) {
       this.documentContext = documentContext;
+      this.source = source;
       this.sink = sink;
     }
 
@@ -650,21 +777,20 @@ public class ReferenceIndexFiller {
 
     @Override
     public ParserRuleContext visitSub(BSLParser.SubContext ctx) {
-      currentScope = documentContext.getSymbolTree().getModule();
+      currentScope = source.tree().getModule();
 
       // При входе в новый метод очищаем mappings только для локальных переменных.
       // Модульные переменные должны сохраняться между методами.
       clearLocalVariableMappings();
 
       if (!Trees.nodeContainsErrors(ctx)) {
-        documentContext
-          .getSymbolTree()
+        source.tree()
           .getMethodSymbol(ctx)
           .ifPresent(scope -> currentScope = scope);
       }
 
       var result = super.visitSub(ctx);
-      currentScope = documentContext.getSymbolTree().getModule();
+      currentScope = source.tree().getModule();
       return result;
     }
 
@@ -674,7 +800,7 @@ public class ReferenceIndexFiller {
      * из метода не видна, и одноимённое обращение в методе к её объекту не относится.
      */
     private void clearLocalVariableMappings() {
-      var moduleSymbolTree = documentContext.getSymbolTree();
+      var moduleSymbolTree = source.tree();
       variableToCommonModuleMap.keySet().removeIf((String variableKey) ->
         moduleSymbolTree.getModuleVariableVisibleFromMethods(variableKey).isEmpty()
       );
@@ -880,7 +1006,7 @@ public class ReferenceIndexFiller {
     }
 
     private Optional<VariableSymbol> findVariableSymbol(String variableName) {
-      var symbolTree = documentContext.getSymbolTree();
+      var symbolTree = source.tree();
       if (currentScope instanceof MethodSymbol method) {
         var inMethod = symbolTree.getVariableSymbol(variableName, method);
         // Из метода видны не все переменные модуля: созданная присваиванием в теле модуля
@@ -918,9 +1044,9 @@ public class ReferenceIndexFiller {
       }
 
       sink.addVariableUsage(
-        documentContext.getUri(),
-        documentContext.getMdoRef(),
-        documentContext.getModuleType(),
+        source.uri(),
+        source.mdoRef(),
+        source.moduleType(),
         methodName,
         variableName,
         range,
@@ -943,7 +1069,7 @@ public class ReferenceIndexFiller {
         var methodNameToken = methodCall.methodName().IDENTIFIER();
         if (methodNameToken != null) {
           sink.addMethodCall(
-            documentContext.getUri(),
+            source.uri(),
             mdoRef,
             ModuleType.CommonModule,
             methodNameToken.getText(),
@@ -968,7 +1094,7 @@ public class ReferenceIndexFiller {
         var methodNameToken = methodCall.methodName().IDENTIFIER();
         if (methodNameToken != null) {
           sink.addMethodCall(
-            documentContext.getUri(),
+            source.uri(),
             libClassUri,
             ModuleType.OScriptClass,
             methodNameToken.getText(),
@@ -982,7 +1108,7 @@ public class ReferenceIndexFiller {
   /**
    * Индексирует неквалифицированные (без явного получателя) обращения к self-члену
    * текущего модуля — реквизиту/платформенному методу self-типа — как ссылки на
-   * {@code PlatformMemberSymbol} (см. {@link ReferenceIndex#selfMemberOccurrence}).
+   * {@code PlatformMemberSymbol} (см. {@link ReferenceIndex#selfMemberKey}).
    * Благодаря этому их подсветку ведёт общий {@code SymbolsSemanticTokensSupplier} по
    * индексу (а не отдельный сапплаер), а резолв/definition/hover — единым путём через
    * {@link ReferenceIndex}. Затенение — как у резолва имени в BSL: локальный метод/
@@ -997,13 +1123,13 @@ public class ReferenceIndexFiller {
     private final String mdoRef;
     private final ModuleType moduleType;
 
-    SelfMemberReferenceIndexFinder(DocumentContext documentContext, BatchingSink sink) {
+    SelfMemberReferenceIndexFinder(DocumentContext documentContext, OccurrenceSource source, BatchingSink sink) {
       this.documentContext = documentContext;
       this.sink = sink;
-      this.symbolTree = documentContext.getSymbolTree();
-      this.uri = documentContext.getUri();
-      this.mdoRef = documentContext.getMdoRef();
-      this.moduleType = documentContext.getModuleType();
+      this.symbolTree = source.tree();
+      this.uri = source.uri();
+      this.mdoRef = source.mdoRef();
+      this.moduleType = source.moduleType();
     }
 
     @Override

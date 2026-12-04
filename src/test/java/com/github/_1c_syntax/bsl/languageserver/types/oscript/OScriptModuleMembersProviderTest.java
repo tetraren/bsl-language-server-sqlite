@@ -107,8 +107,8 @@ class OScriptModuleMembersProviderTest {
 
     var moduleRef = new TypeRef(TypeKind.USER, "dual.Модуль");
     var classRef = new TypeRef(TypeKind.USER, "dual.Класс");
-    when(typeRegistry.registerUserType(eq("dual.Модуль"), any(), eq(FileType.OS))).thenReturn(moduleRef);
-    when(typeRegistry.registerUserType(eq("dual.Класс"), any(), eq(FileType.OS))).thenReturn(classRef);
+    when(typeRegistry.registerUserType(eq("dual.Модуль"), any(), eq(FileType.OS), eq(uri))).thenReturn(moduleRef);
+    when(typeRegistry.registerUserType(eq("dual.Класс"), any(), eq(FileType.OS), eq(uri))).thenReturn(classRef);
 
     // Мок self-типа хранит состояние как реальный GlobalScopeProvider (Map<URI, TypeRef>):
     // регистрация класса читает то, что перед этим записала регистрация модуля того же URI.
@@ -123,6 +123,8 @@ class OScriptModuleMembersProviderTest {
 
     // then — обратный индекс URI→тип хранит тип модуля, а не класса.
     assertThat(selfTypeByUri).containsEntry(uri, moduleRef);
+    verify(typeRegistry).registerUserType(eq("dual.Модуль"), any(), eq(FileType.OS), eq(uri));
+    verify(typeRegistry).registerUserType(eq("dual.Класс"), any(), eq(FileType.OS), eq(uri));
     verify(globalScopeProvider, never()).indexModuleType(uri, classRef);
   }
 
@@ -141,7 +143,7 @@ class OScriptModuleMembersProviderTest {
     when(symbolTree.getModule()).thenReturn(mock(ModuleSymbol.class));
 
     var ref = new TypeRef(TypeKind.USER, "КоллекцияЧисел");
-    when(typeRegistry.registerUserType(eq("КоллекцияЧисел"), any(), eq(FileType.OS))).thenReturn(ref);
+    when(typeRegistry.registerUserType(eq("КоллекцияЧисел"), any(), eq(FileType.OS), eq(uri))).thenReturn(ref);
     when(oScriptIterable.isIterable(documentContext)).thenReturn(true);
 
     // when
@@ -166,7 +168,7 @@ class OScriptModuleMembersProviderTest {
     when(symbolTree.getModule()).thenReturn(mock(ModuleSymbol.class));
 
     var ref = new TypeRef(TypeKind.USER, "ОбычныйКласс");
-    when(typeRegistry.registerUserType(eq("ОбычныйКласс"), any(), eq(FileType.OS))).thenReturn(ref);
+    when(typeRegistry.registerUserType(eq("ОбычныйКласс"), any(), eq(FileType.OS), eq(uri))).thenReturn(ref);
     when(oScriptIterable.isIterable(documentContext)).thenReturn(false);
 
     // when
@@ -192,7 +194,7 @@ class OScriptModuleMembersProviderTest {
     when(symbolTree.getModule()).thenReturn(mock(ModuleSymbol.class));
 
     var ref = new TypeRef(TypeKind.USER, "КлассССобытием");
-    when(typeRegistry.registerUserType(eq("КлассССобытием"), any(), eq(FileType.OS))).thenReturn(ref);
+    when(typeRegistry.registerUserType(eq("КлассССобытием"), any(), eq(FileType.OS), eq(uri))).thenReturn(ref);
 
     var sourceCaptor = ArgumentCaptor.forClass(MemberSource.class);
 
@@ -231,7 +233,7 @@ class OScriptModuleMembersProviderTest {
     when(symbolTree.getModule()).thenReturn(mock(ModuleSymbol.class));
 
     var ref = new TypeRef(TypeKind.USER, "КлассБезБиблиотеки");
-    when(typeRegistry.registerUserType(eq("КлассБезБиблиотеки"), any(), eq(FileType.OS))).thenReturn(ref);
+    when(typeRegistry.registerUserType(eq("КлассБезБиблиотеки"), any(), eq(FileType.OS), eq(uri))).thenReturn(ref);
 
     // when
     provider.register(documentContext);

@@ -21,7 +21,7 @@
  */
 package com.github._1c_syntax.bsl.languageserver.types.registry;
 
-import com.github._1c_syntax.bsl.mdclasses.CF;
+import com.github._1c_syntax.bsl.languageserver.context.ServerContext;
 import com.github._1c_syntax.bsl.mdo.AccountingRegister;
 import com.github._1c_syntax.bsl.mdo.ChartOfAccounts;
 import com.github._1c_syntax.bsl.types.MDOType;
@@ -75,8 +75,8 @@ class QueryTablePlaceholdersTest {
   @Test
   void registerWithoutAKnownChartGivesNoNumbers() {
     // given
-    var configuration = mock(CF.class);
-    when(configuration.findChild(any(MdoReference.class))).thenReturn(Optional.empty());
+    var configuration = mock(ServerContext.class);
+    when(configuration.findMetadata(any(MdoReference.class))).thenReturn(Optional.empty());
     var request = new QueryTableRequest("AccountingRegister.Хозрасчетный",
       accountingRegister(), configuration, null, Map.of(), null);
 
@@ -89,8 +89,8 @@ class QueryTablePlaceholdersTest {
   }
 
   private static QueryTableRequest request(ChartOfAccounts chart) {
-    var configuration = mock(CF.class);
-    when(configuration.findChild(CHART_REF)).thenReturn(Optional.of(chart));
+    var configuration = mock(ServerContext.class);
+    when(configuration.findMetadata(CHART_REF)).thenReturn(Optional.of(chart));
     return new QueryTableRequest("AccountingRegister.Хозрасчетный",
       accountingRegister(), configuration, null, Map.of(), null);
   }

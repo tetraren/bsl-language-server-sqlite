@@ -29,7 +29,6 @@ import com.github._1c_syntax.bsl.languageserver.context.symbol.ModuleSymbol;
 import com.github._1c_syntax.bsl.languageserver.context.symbol.SourceDefinedSymbol;
 import com.github._1c_syntax.bsl.languageserver.context.symbol.SymbolTree;
 import com.github._1c_syntax.bsl.languageserver.references.model.LocationRepository;
-import com.github._1c_syntax.bsl.languageserver.references.model.OccurrenceType;
 import com.github._1c_syntax.bsl.languageserver.references.model.Reference;
 import com.github._1c_syntax.bsl.languageserver.references.model.Symbol;
 import com.github._1c_syntax.bsl.languageserver.references.model.SymbolOccurrence;
@@ -38,7 +37,6 @@ import com.github._1c_syntax.bsl.types.ModuleType;
 import com.github._1c_syntax.utils.StringInterner;
 import lombok.RequiredArgsConstructor;
 import org.eclipse.lsp4j.Position;
-import org.eclipse.lsp4j.Range;
 import org.eclipse.lsp4j.SymbolKind;
 import org.springframework.stereotype.Component;
 
@@ -50,6 +48,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
 /**
@@ -174,8 +173,13 @@ public class ReferenceIndex {
    * @return Список ссылок на символы.
    */
   public List<Reference> getReferencesFrom(URI uri, SymbolKind kind) {
+    return getReferencesFrom(uri, kind, symbol -> true);
+  }
+
+  public List<Reference> getReferencesFrom(URI uri, SymbolKind kind, Predicate<Symbol> target) {
     return locationRepository.getSymbolOccurrencesByLocationUri(uri)
       .filter(s -> s.symbol().symbolKind() == kind)
+      .filter(s -> target.test(s.symbol()))
       .map(this::buildReference)
       .flatMap(Optional::stream)
       .collect(Collectors.toList());
@@ -265,7 +269,7 @@ public class ReferenceIndex {
    * На месте вызова (например, {@code Новый ИмяКласса(...)}) неизвестно без резолва
    * документа-получателя, является ли цель обычным методом или конструктором OneScript-класса
    * ({@link com.github._1c_syntax.bsl.languageserver.context.symbol.ConstructorSymbol}) —
-   * поэтому все callable-вхождения индексируются {@link #methodCallOccurrence} под единым
+   * поэтому все callable-вхождения индексируются {@link #methodKey} под единым
    * {@link SymbolKind#Method} независимо от истинного вида цели (см. и
    * {@code ReferenceIndexFiller#tryRegisterLibraryClassReference}, который знает, что вызывает
    * именно конструктор, но всё равно идёт тем же общим путём индексации). Читающая сторона
@@ -276,7 +280,7 @@ public class ReferenceIndex {
    * <p>
    * Так же канонизируется {@link SymbolKind#Event}: объявленные обработчики платформенных
    * событий попадают в дерево символов как {@code EventMethodSymbol} (display-вид {@code Event}),
-   * но их прямые вызовы индексируются {@link #methodCallOccurrence} под {@code Method} — без
+   * но их прямые вызовы индексируются {@link #methodKey} под {@code Method} — без
    * канонизации Find References/Call Hierarchy не нашли бы ни одного прямого вызова обработчика.
    * И так же — {@link SymbolKind#Function}: методы модулей без состояния (общих модулей BSL и
    * модулей OneScript) отдаются в дереве символов как {@code Function}
@@ -297,129 +301,36 @@ public class ReferenceIndex {
   }
 
   /**
-   * Построить вхождение «вызов метода» без записи в индекс.
-   * <p>
-   * Кладётся под каноническим {@link SymbolKind#Method} независимо от истинного вида цели
-   * (обычный метод или конструктор OneScript-класса) — см. {@link #indexedKindOf}.
-   *
-   * @param uri        URI документа, откуда произошел вызов.
-   * @param mdoRef     Ссылка на объект-метаданных, к которому происходит обращение (например, CommonModule.ОбщийМодуль1).
-   * @param moduleType Тип модуля, к которому происходит обращение (например, {@link ModuleType#CommonModule}).
-   * @param symbolName Имя символа, к которому происходит обращение.
-   * @param range      Диапазон, в котором происходит обращение к символу.
-   * @return построенное вхождение.
+   * Ключ вызова метода или конструктора под каноническим видом {@link SymbolKind#Method}.
    */
-  protected SymbolOccurrence methodCallOccurrence(URI uri, String mdoRef, ModuleType moduleType,
-                                                  String symbolName, Range range) {
-    var symbolNameCanonical = stringInterner.intern(symbolName.toLowerCase(Locale.ENGLISH));
-
-    var symbol = Symbol.builder()
-      .mdoRef(mdoRef)
-      .moduleType(moduleType)
-      .scopeName("")
-      .symbolKind(SymbolKind.Method)
-      .symbolName(symbolNameCanonical)
-      .build()
-      .intern();
-
-    return SymbolOccurrence.of(OccurrenceType.REFERENCE, symbol, uri, range);
+  Symbol methodKey(String mdoRef, ModuleType moduleType, String name) {
+    return new Symbol(mdoRef, moduleType, "", SymbolKind.Method, canonicalName(name));
   }
 
   /**
-   * Построить вхождение «ссылка на модуль» без записи в индекс.
-   * <p>
-   * Имя символа вычисляется детерминированно из {@code mdoRef} и {@code moduleType}
-   * ({@link ModuleSymbol#nameOf}) и совпадает с {@link ModuleSymbol#getName()}, поэтому
-   * запись и поиск ({@link #getReferencesTo}) симметричны без какой-либо спецобработки.
-   *
-   * @param uri        URI документа, откуда произошло обращение к модулю.
-   * @param mdoRef     Ссылка на объект-метаданных модуля (например, CommonModule.ОбщийМодуль1).
-   * @param moduleType Тип модуля (например, {@link ModuleType#CommonModule}).
-   * @param range      Диапазон, в котором происходит обращение к модулю.
-   * @return построенное вхождение.
+   * Имя модуля формируется по тем же правилам, что и в {@link ModuleSymbol}.
    */
-  protected SymbolOccurrence moduleReferenceOccurrence(URI uri, String mdoRef, ModuleType moduleType, Range range) {
-    var symbolName = stringInterner.intern(
-      ModuleSymbol.nameOf(mdoRef, moduleType).toLowerCase(Locale.ENGLISH)
-    );
-
-    var symbol = Symbol.builder()
-      .mdoRef(mdoRef)
-      .moduleType(moduleType)
-      .scopeName("")
-      .symbolKind(SymbolKind.Module)
-      .symbolName(symbolName)
-      .build()
-      .intern();
-
-    return SymbolOccurrence.of(OccurrenceType.REFERENCE, symbol, uri, range);
+  Symbol moduleKey(String mdoRef, ModuleType moduleType) {
+    return new Symbol(mdoRef, moduleType, "", SymbolKind.Module,
+      canonicalName(ModuleSymbol.nameOf(mdoRef, moduleType)));
   }
 
   /**
-   * Построить вхождение «обращение к переменной» без записи в индекс.
-   * Вид вхождения ({@link OccurrenceType}) задаётся явно.
-   *
-   * @param uri            URI документа, откуда произошел вызов.
-   * @param mdoRef         Ссылка на объект-метаданных, к которому происходит обращение (например, CommonModule.ОбщийМодуль1).
-   * @param moduleType     Тип модуля, к которому происходит обращение (например, {@link ModuleType#CommonModule}).
-   * @param methodName     Имя метода, к которому относится переменная. Пустой, если переменная относится к модулю.
-   * @param variableName   Имя переменной, к которой происходит обращение.
-   * @param range          Диапазон, в котором происходит обращение к символу.
-   * @param occurrenceType Вид обращения к символу.
-   * @return построенное вхождение.
+   * Имя метода задаёт область видимости локальной переменной. Для переменной модуля оно пустое.
    */
-  protected SymbolOccurrence variableOccurrence(URI uri,
-                                                String mdoRef,
-                                                ModuleType moduleType,
-                                                String methodName,
-                                                String variableName,
-                                                Range range,
-                                                OccurrenceType occurrenceType) {
-    var methodNameCanonical = stringInterner.intern(methodName.toLowerCase(Locale.ENGLISH));
-    var variableNameCanonical = stringInterner.intern(variableName.toLowerCase(Locale.ENGLISH));
-
-    var symbol = Symbol.builder()
-      .mdoRef(mdoRef)
-      .moduleType(moduleType)
-      .scopeName(methodNameCanonical)
-      .symbolKind(SymbolKind.Variable)
-      .symbolName(variableNameCanonical)
-      .build()
-      .intern();
-
-    return SymbolOccurrence.of(occurrenceType, symbol, uri, range);
+  Symbol variableKey(String mdoRef, ModuleType moduleType, String methodName, String variableName) {
+    return new Symbol(mdoRef, moduleType, canonicalName(methodName), SymbolKind.Variable, canonicalName(variableName));
   }
 
   /**
-   * Построить вхождение «обращение к неквалифицированному self-члену» (реквизиту/
-   * платформенному методу self-типа модуля) без записи в индекс. Ключ помечается
-   * {@link #SELF_MEMBER_SCOPE}, по которому {@link #buildReference} реконструирует
-   * {@code PlatformMemberSymbol} через {@link SelfMemberResolver}.
-   *
-   * @param uri            URI документа, где встречен self-член.
-   * @param mdoRef         mdoRef документа (self-тип — это его собственный тип модуля).
-   * @param moduleType     тип модуля документа.
-   * @param symbolKind     вид: {@link SymbolKind#Method} (вызов) / {@link SymbolKind#Property} (ссылка).
-   * @param name           имя self-члена.
-   * @param range          диапазон обращения.
-   * @param occurrenceType вид обращения.
-   * @return построенное вхождение.
+   * Маркер области видимости позволяет восстановить self-член через {@link SelfMemberResolver}.
    */
-  protected SymbolOccurrence selfMemberOccurrence(URI uri, String mdoRef, ModuleType moduleType,
-                                                  SymbolKind symbolKind, String name, Range range,
-                                                  OccurrenceType occurrenceType) {
-    var nameCanonical = stringInterner.intern(name.toLowerCase(Locale.ENGLISH));
+  Symbol selfMemberKey(String mdoRef, ModuleType moduleType, SymbolKind kind, String name) {
+    return new Symbol(mdoRef, moduleType, SELF_MEMBER_SCOPE, kind, canonicalName(name));
+  }
 
-    var symbol = Symbol.builder()
-      .mdoRef(mdoRef)
-      .moduleType(moduleType)
-      .scopeName(SELF_MEMBER_SCOPE)
-      .symbolKind(symbolKind)
-      .symbolName(nameCanonical)
-      .build()
-      .intern();
-
-    return SymbolOccurrence.of(occurrenceType, symbol, uri, range);
+  private String canonicalName(String name) {
+    return stringInterner.intern(name.toLowerCase(Locale.ENGLISH));
   }
 
   private Optional<Reference> buildReference(

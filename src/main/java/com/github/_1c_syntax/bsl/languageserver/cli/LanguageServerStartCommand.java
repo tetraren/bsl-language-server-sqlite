@@ -35,6 +35,7 @@ import java.util.concurrent.Callable;
 
 import static picocli.CommandLine.Command;
 import static picocli.CommandLine.Option;
+import static picocli.CommandLine.Mixin;
 
 /**
  * Запускает приложение в режиме Language Server
@@ -85,6 +86,9 @@ public class LanguageServerStartCommand implements Callable<Integer> {
     paramLabel = "<path>",
     defaultValue = "/mcp")
   private String mcpPath;
+
+  @Mixin
+  private PersistentCacheOptions persistentCacheOptions;
 
   private final GlobalLanguageServerConfiguration globalConfiguration;
   private final Launcher<LanguageClient> launcher;

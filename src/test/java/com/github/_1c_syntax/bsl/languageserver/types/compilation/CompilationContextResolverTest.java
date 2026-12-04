@@ -356,10 +356,9 @@ class CompilationContextResolverTest {
   }
 
   private static Configuration configuration(DocumentContext document) {
-    var solution = mock(Solution.class);
     var configuration = mock(Configuration.class);
-    when(solution.getMergedConfiguration()).thenReturn(configuration);
-    when(document.getServerContext().getConfiguration()).thenReturn(solution);
+    when(document.getServerContext().configurationSettings()).thenReturn(configuration);
+    when(document.getServerContext().hasMetadataConfiguration()).thenReturn(true);
     return configuration;
   }
 
@@ -368,7 +367,7 @@ class CompilationContextResolverTest {
     when(document.getModuleType()).thenReturn(kind);
     var serverContext = mock(ServerContext.class);
     when(document.getServerContext()).thenReturn(serverContext);
-    when(serverContext.getConfiguration()).thenReturn(Solution.EMPTY);
+    when(serverContext.configurationSettings()).thenReturn(Solution.EMPTY.getMergedConfiguration());
     var options = new com.github._1c_syntax.bsl.languageserver.configuration.LanguageServerConfiguration();
     options.setSupportThickClientFileMode(true);
     when(serverContext.getLanguageServerConfiguration()).thenReturn(options);

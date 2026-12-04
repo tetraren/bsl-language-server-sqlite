@@ -153,11 +153,11 @@ class ModuleCompilationContexts {
     // До чтения автономного состава в MDClasses и его учёта здесь этот контекст доступен только через on.
     // https://github.com/1c-syntax/mdclasses/issues/728
     contexts.remove(ExecutionContext.MOBILE_STANDALONE_SERVER);
-    var solution = document.getServerContext().getConfiguration();
-    if (solution.isEmpty()) {
+    var server = document.getServerContext();
+    if (!server.hasMetadataConfiguration()) {
       return Set.copyOf(contexts);
     }
-    var configuration = solution.getMergedConfiguration();
+    var configuration = server.configurationSettings();
     if (!configuration.getUsePurposes().isEmpty()) {
       var mobile = EnumSet.of(ExecutionContext.MOBILE_APPLICATION_CLIENT, ExecutionContext.MOBILE_APPLICATION_SERVER);
       if (!configuration.getUsePurposes().contains(UsePurposes.MOBILE_PLATFORM_APPLICATION)) {
@@ -267,7 +267,7 @@ class ModuleCompilationContexts {
     if (usesFormDirectives(document)) {
       return addOrdinaryManagedFormContext(document, managedContexts());
     }
-    var configuration = document.getServerContext().getConfiguration().getMergedConfiguration();
+    var configuration = document.getServerContext().configurationSettings();
     return configuration.isUseOrdinaryFormInManagedApplication()
       ? EnumSet.of(ExecutionContext.THICK_CLIENT_ORDINARY, ExecutionContext.THICK_CLIENT_ORDINARY_FILE,
         ExecutionContext.THICK_CLIENT_MANAGED, ExecutionContext.THICK_CLIENT_MANAGED_FILE)
@@ -321,7 +321,7 @@ class ModuleCompilationContexts {
 
   private static Set<ExecutionContext> addOrdinaryManagedFormContext(DocumentContext document,
                                                              Set<ExecutionContext> contexts) {
-    var configuration = document.getServerContext().getConfiguration().getMergedConfiguration();
+    var configuration = document.getServerContext().configurationSettings();
     if (configuration.isUseManagedFormInOrdinaryApplication()) {
       var expanded = ExecutionContext.copyOf(contexts);
       expanded.add(ExecutionContext.THICK_CLIENT_ORDINARY);

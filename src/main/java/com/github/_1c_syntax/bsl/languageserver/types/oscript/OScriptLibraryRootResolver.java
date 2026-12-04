@@ -21,6 +21,8 @@
  */
 package com.github._1c_syntax.bsl.languageserver.types.oscript;
 
+import com.github._1c_syntax.bsl.languageserver.utils.WorkspaceInput;
+
 import com.github._1c_syntax.bsl.languageserver.configuration.LanguageServerConfiguration;
 import com.github._1c_syntax.bsl.languageserver.context.ServerContext;
 import lombok.RequiredArgsConstructor;
@@ -30,6 +32,7 @@ import org.springframework.stereotype.Component;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -79,12 +82,17 @@ public class OScriptLibraryRootResolver {
    */
   public List<Path> getRoots(@Nullable Path workspaceRoot) {
     Set<Path> roots = new LinkedHashSet<>();
+    var scope = workspaceRoot == null ? null : WorkspaceInput.forWorkspace(workspaceRoot);
     if (workspaceRoot != null) {
       var wsAbs = workspaceRoot.toAbsolutePath().normalize();
       roots.add(wsAbs);
       // Стандартный каталог локальных oscript-зависимостей: каждый
       // непосредственный подкаталог считается отдельным корнем библиотеки.
-      addOscriptModulesChildren(wsAbs, roots);
+      if (scope == null) {
+        addOscriptModulesChildren(wsAbs, roots);
+      } else {
+        addExternalLibraries(wsAbs, roots, scope);
+      }
     }
 
     var opts = configuration.getOscriptOptions();
@@ -93,9 +101,9 @@ public class OScriptLibraryRootResolver {
       if (!p.isAbsolute() && workspaceRoot != null) {
         p = workspaceRoot.resolve(p);
       }
-      roots.add(p.toAbsolutePath().normalize());
+      roots.add(scope == null ? p.toAbsolutePath().normalize() : scope.resolve(scope.root(), p));
     }
-    if (opts.isUseEnvLibLocation()) {
+    if (scope == null && opts.isUseEnvLibLocation()) {
       var env = System.getenv(ENV_LIB_LOCATION);
       if (env != null && !env.isBlank()) {
         for (var part : env.split(java.util.regex.Pattern.quote(File.pathSeparator))) {
@@ -106,6 +114,18 @@ public class OScriptLibraryRootResolver {
       }
     }
     return new ArrayList<>(roots);
+  }
+
+  private static void addExternalLibraries(Path root, Set<Path> sink, WorkspaceInput scope) {
+    var modules = root.resolve(OSCRIPT_MODULES_DIRNAME);
+    if (!scope.isDirectory(modules)) {
+      return;
+    }
+    try {
+      scope.children(modules).stream().filter(scope::isDirectory).forEach(sink::add);
+    } catch (IOException failure) {
+      throw new UncheckedIOException(failure);
+    }
   }
 
   private static void addOscriptModulesChildren(Path workspaceRoot, Set<Path> sink) {

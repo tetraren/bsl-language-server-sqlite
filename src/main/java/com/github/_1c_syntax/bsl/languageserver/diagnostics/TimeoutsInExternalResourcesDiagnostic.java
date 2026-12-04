@@ -232,7 +232,7 @@ public class TimeoutsInExternalResourcesDiagnostic extends AbstractVisitorDiagno
   public ParseTree visitFile(BSLParser.FileContext ctx) {
     var diagnosticCompatibility = documentContext
       .getServerContext()
-      .getConfiguration()
+      .configurationSettings()
       .getCompatibilityMode();
 
     if (CompatibilityMode.compareTo(diagnosticCompatibility,

@@ -21,7 +21,7 @@
  */
 package com.github._1c_syntax.bsl.languageserver.types.registry;
 
-import com.github._1c_syntax.bsl.mdclasses.CF;
+import com.github._1c_syntax.bsl.languageserver.context.ServerContext;
 import com.github._1c_syntax.bsl.mdo.MD;
 import com.github._1c_syntax.bsl.types.MdoReference;
 import org.junit.jupiter.api.Test;
@@ -29,8 +29,8 @@ import org.junit.jupiter.api.Test;
 import java.util.Map;
 
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class CommonAttributeFieldSourceTest {
@@ -38,39 +38,20 @@ class CommonAttributeFieldSourceTest {
   private final CommonAttributeFieldSource source = new CommonAttributeFieldSource(mock(MdoMemberFactory.class));
 
   @Test
-  void commonAttributesAreSelectedOncePerConfiguration() {
-    // given
-    var configuration = configuration();
+  void ownTableUsesWorkspaceCommonAttributes() {
+    var configuration = mock(ServerContext.class);
     var catalog = mdo("Catalog.Товары");
-    var document = mdo("Document.Заказ");
-
-    // when: поля собственных таблиц двух объектов одной конфигурации
-    source.fields(ownTable(catalog, configuration));
-    source.fields(ownTable(document, configuration));
-
-    // then: объекты конфигурации перебраны один раз
-    verify(configuration, times(1)).getChildrenByMdoRef();
+    source.fields(new QueryTableRequest("Catalog.Товары", catalog, configuration, null, Map.of(), null));
+    verify(configuration).commonAttributes();
   }
 
   @Test
-  void anotherConfigurationIsSearchedAgain() {
-    // given
-    var first = configuration();
-    var reread = configuration();
-    var catalog = mdo("Catalog.Товары");
-    source.fields(ownTable(catalog, first));
-
-    // when: конфигурация перечитана
-    source.fields(ownTable(catalog, reread));
-
-    // then
-    verify(reread, times(1)).getChildrenByMdoRef();
-  }
-
-  private static CF configuration() {
-    var configuration = mock(CF.class);
-    when(configuration.getChildrenByMdoRef()).thenReturn(Map.of());
-    return configuration;
+  void virtualTableWithoutAPlatformDescriptionDoesNotAskForCommonAttributes() {
+    var configuration = mock(ServerContext.class);
+    var register = mdo("AccumulationRegister.Товары");
+    source.fields(new QueryTableRequest("AccumulationRegister.Товары.Turnovers", register, configuration,
+      null, Map.of(), null));
+    verifyNoInteractions(configuration);
   }
 
   private static MD mdo(String mdoRef) {
@@ -81,7 +62,4 @@ class CommonAttributeFieldSourceTest {
     return md;
   }
 
-  private static QueryTableRequest ownTable(MD md, CF configuration) {
-    return new QueryTableRequest(md.getMdoReference().getMdoRef(), md, configuration, null, Map.of(), null);
-  }
 }

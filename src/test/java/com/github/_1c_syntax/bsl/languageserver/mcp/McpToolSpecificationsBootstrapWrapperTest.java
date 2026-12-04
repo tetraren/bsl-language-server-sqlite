@@ -29,6 +29,7 @@ import io.modelcontextprotocol.spec.McpSchema.TextContent;
 import io.modelcontextprotocol.spec.McpSchema.Tool;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.support.StaticListableBeanFactory;
 
 import java.util.List;
 import java.util.Map;
@@ -49,7 +50,8 @@ class McpToolSpecificationsBootstrapWrapperTest {
 
   private final McpRootsBootstrapper bootstrapper = mock(McpRootsBootstrapper.class);
   private final ObjectProvider<McpRootsBootstrapper> provider = providerOf(bootstrapper);
-  private final McpToolSpecificationsBootstrapWrapper wrapper = new McpToolSpecificationsBootstrapWrapper(provider);
+  private final McpToolSpecificationsBootstrapWrapper wrapper = new McpToolSpecificationsBootstrapWrapper(
+    provider, new StaticListableBeanFactory().getBeanProvider(HubWorkspaceService.class));
 
   private static SyncToolSpecification toolSpec(
     String name, BiFunction<McpSyncServerExchange, CallToolRequest, CallToolResult> handler

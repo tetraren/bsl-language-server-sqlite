@@ -32,6 +32,8 @@ import com.github._1c_syntax.bsl.languageserver.context.symbol.MethodSymbol;
 import com.github._1c_syntax.bsl.languageserver.context.symbol.Symbol;
 import com.github._1c_syntax.bsl.languageserver.references.model.OccurrenceType;
 import com.github._1c_syntax.bsl.languageserver.references.model.Reference;
+import com.github._1c_syntax.bsl.languageserver.references.model.ReferenceDatabase;
+import com.github._1c_syntax.bsl.languageserver.references.model.SymbolOccurrence;
 import com.github._1c_syntax.bsl.languageserver.types.registry.GlobalScopeProvider;
 import com.github._1c_syntax.bsl.languageserver.util.CleanupContextBeforeClassAndAfterEachTestMethod;
 import com.github._1c_syntax.bsl.languageserver.util.TestUtils;
@@ -40,6 +42,7 @@ import com.github._1c_syntax.utils.Absolute;
 import org.apache.commons.io.FileUtils;
 import org.eclipse.lsp4j.Position;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.ApplicationEventPublisher;
@@ -51,7 +54,14 @@ import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyMap;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @SpringBootTest
@@ -68,6 +78,38 @@ class ReferenceIndexFillerTest extends AbstractServerContextAwareTest {
   private ApplicationEventPublisher eventPublisher;
   @Autowired
   private GlobalScopeProvider globalScopeProvider;
+
+  @Test
+  void persistentReferenceKeysAreSharedOnlyWithinOneBatch() {
+    var document = spy(TestUtils.getDocumentContext("""
+      Процедура Цель()
+      КонецПроцедуры
+
+      Процедура Вызовы()
+          Цель();
+          ЦЕЛЬ();
+      КонецПроцедуры
+      """));
+    var sharedKey = referenceIndex.methodKey(document.getMdoRef(), document.getModuleType(), "Цель").intern();
+    var database = mock(ReferenceDatabase.class);
+    var workspace = mock(ServerContext.class);
+    when(workspace.isPersistentCacheEnabled()).thenReturn(true);
+    when(workspace.getReferenceDatabase()).thenReturn(database);
+    doReturn(workspace).when(document).getServerContext();
+
+    referenceIndexFiller.fill(document);
+    referenceIndexFiller.fill(document);
+
+    var batches = ArgumentCaptor.<List<SymbolOccurrence>>captor();
+    verify(database, times(2)).prepare(eq(document), batches.capture(), anyMap(), isNull());
+    assertThat(batches.getAllValues()).allSatisfy(batch -> {
+      assertThat(batch).hasSize(2).allSatisfy(occurrence ->
+        assertThat(occurrence.symbol()).isEqualTo(sharedKey).isNotSameAs(sharedKey));
+      assertThat(batch.get(0).symbol()).isSameAs(batch.get(1).symbol());
+    });
+    assertThat(batches.getAllValues().get(0).getFirst().symbol())
+      .isNotSameAs(batches.getAllValues().get(1).getFirst().symbol());
+  }
 
   @Test
   void configurationTypesRegisteredAfterDocumentIsReleasedDoesNotReadIt() {

@@ -33,3 +33,7 @@ with help of awesome contributors (inevitably incomplete list):
 * Valery Maximov (@theshadowco)
 * Viktor Gukov (@EightM)
 * Yuri Goncharuk (@yukon39)
+
+Fork `bsl-language-server-sqlite` (persistent SQLite cache, O(1) WAL deltas, hub-managed MCP):
+
+* Nikolay Bezrukov (@tetraren)

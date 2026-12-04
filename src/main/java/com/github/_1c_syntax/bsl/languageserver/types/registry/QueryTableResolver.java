@@ -21,11 +21,11 @@
  */
 package com.github._1c_syntax.bsl.languageserver.types.registry;
 
+import com.github._1c_syntax.bsl.languageserver.context.ServerContext;
 import com.github._1c_syntax.bsl.languageserver.context.ServerContextProvider;
 import com.github._1c_syntax.bsl.languageserver.infrastructure.WorkspaceContextHolder;
 import com.github._1c_syntax.bsl.languageserver.infrastructure.WorkspaceScope;
 import com.github._1c_syntax.bsl.languageserver.types.model.MemberDescriptor;
-import com.github._1c_syntax.bsl.mdclasses.CF;
 import com.github._1c_syntax.bsl.mdo.MD;
 import com.github._1c_syntax.bsl.mdo.storage.form.FormDynamicListAttribute;
 import com.github._1c_syntax.bsl.types.MDOType;
@@ -86,11 +86,11 @@ public class QueryTableResolver {
 
   private List<MemberDescriptor> resolve(String tableName, @Nullable FormDynamicListAttribute list) {
     var match = platformTables.find(tableName);
-    var configuration = currentConfiguration();
+    var server = currentWorkspace();
     var request = new QueryTableRequest(
       tableName,
-      findMdo(tableName, configuration),
-      configuration,
+      findMdo(tableName, server),
+      server,
       match == null ? null : match.table(),
       match == null ? Map.of() : match.nameBindings(),
       list);
@@ -126,8 +126,8 @@ public class QueryTableResolver {
    *
    * @return объект метаданных; {@code null}, если такого имени в конфигурации нет.
    */
-  private static @Nullable MD findMdo(String tableName, @Nullable CF configuration) {
-    if (configuration == null) {
+  private static @Nullable MD findMdo(String tableName, @Nullable ServerContext server) {
+    if (server == null) {
       return null;
     }
     var segments = tableName.split("\\.", -1);
@@ -149,7 +149,7 @@ public class QueryTableResolver {
       // неопознанная пара, и объект тогда нашёлся бы не тот.
       return null;
     }
-    return configuration.findChild(reference).orElse(null);
+    return server.findMetadata(reference).orElse(null);
   }
 
   /**
@@ -160,16 +160,11 @@ public class QueryTableResolver {
    * @return метаданные; {@code null}, если workspace не выбран либо конфигурация
    *   ещё не прочитана.
    */
-  private @Nullable CF currentConfiguration() {
+  private @Nullable ServerContext currentWorkspace() {
     var workspaceUri = WorkspaceContextHolder.get();
     if (workspaceUri == null) {
       return null;
     }
-    var serverContext = serverContextProvider.getAllContexts().get(workspaceUri);
-    if (serverContext == null) {
-      return null;
-    }
-    var configuration = serverContext.getConfiguration();
-    return configuration.isEmpty() ? null : configuration;
+    return serverContextProvider.getAllContexts().get(workspaceUri);
   }
 }

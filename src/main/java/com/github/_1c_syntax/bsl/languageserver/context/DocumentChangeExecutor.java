@@ -242,7 +242,11 @@ public final class DocumentChangeExecutor {
       return;
     }
 
-    var lock = documentContext.getServerContext().getDocumentLock(documentContext.getUri());
+    var server = documentContext.getServerContext();
+    if (documentContext.isSnapshotDeferred()) {
+      server.prepareDocumentServices(documentContext.getUri());
+    }
+    var lock = server.getDocumentLock(documentContext.getUri());
     lock.writeLock().lock();
 
     try {

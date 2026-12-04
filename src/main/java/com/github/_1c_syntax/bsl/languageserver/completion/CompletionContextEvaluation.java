@@ -119,7 +119,7 @@ final class CompletionContextEvaluation {
   }
 
   int rankDotSourceMember(String name, MemberDescriptor member, CompletionMethodHint hint) {
-    if (!(member.sourceSymbol() instanceof MethodSymbol)) {
+    if (!member.hasSourceMethod()) {
       return acrossContexts(context -> rankDotInContext(name, member, hint, context));
     }
     var shared = sharedReceiver;

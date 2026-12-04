@@ -108,6 +108,6 @@ public class WrongDataPathForFormElementsDiagnostic extends AbstractDiagnostic {
   }
 
   private String getMdoRef(Form form) {
-    return documentContext.getServerContext().getConfiguration().getMdoRefLocal(form);
+    return documentContext.getServerContext().configurationSettings().getMdoRefLocal(form);
   }
 }

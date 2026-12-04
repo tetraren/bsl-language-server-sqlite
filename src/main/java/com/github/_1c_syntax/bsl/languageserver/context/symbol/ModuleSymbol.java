@@ -35,6 +35,8 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Supplier;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Символ модуля документа.
@@ -42,7 +44,7 @@ import java.util.Set;
 @Value
 @Builder
 @EqualsAndHashCode(onlyExplicitlyIncluded = true)
-@ToString(exclude = {"children"})
+@ToString(exclude = {"children", "owner", "deferredOwner"})
 public class ModuleSymbol implements SourceDefinedSymbol {
 
   private static final Set<ModuleType> MODULE_TYPES_TO_APPEND_NAME = EnumSet.of(
@@ -59,8 +61,15 @@ public class ModuleSymbol implements SourceDefinedSymbol {
    */
   String name;
 
-  @EqualsAndHashCode.Include
   DocumentContext owner;
+  @Nullable Supplier<DocumentContext> deferredOwner;
+
+  /** A declaration restored from SQLite only needs its document when a client follows it. */
+  @Override
+  @EqualsAndHashCode.Include
+  public DocumentContext getOwner() {
+    return deferredOwner == null ? owner : deferredOwner.get();
+  }
 
   Range range;
 
@@ -72,6 +81,15 @@ public class ModuleSymbol implements SourceDefinedSymbol {
 
   @Builder.Default
   List<SourceDefinedSymbol> children = new ArrayList<>();
+
+  /** Only the declaration is needed when a type registry keeps a link to the module. */
+  public ModuleSymbol declaration() {
+    if (children.isEmpty()) {
+      return this;
+    }
+    return ModuleSymbol.builder().owner(owner).deferredOwner(deferredOwner).name(name).range(range)
+      .selectionRange(selectionRange).children(List.of()).build();
+  }
 
   @Override
   public SymbolKind getSymbolKind() {

@@ -107,6 +107,22 @@ public class DefinitionProvider {
     return Either.forLeft(locations);
   }
 
+  public java.util.Optional<Either<List<? extends Location>, List<? extends LocationLink>>> cachedDefinition(
+      DocumentContext document, Position position) {
+    var database = document.getServerContext().getReferenceDatabase();
+    if (database == null) {
+      return java.util.Optional.empty();
+    }
+    return database.resolve(document.getUri(), position).map(result -> {
+      var target = result.target();
+      var uri = target.uri().toString();
+      if (linkSupport) {
+        return Either.forRight(List.of(new LocationLink(uri, target.range(), target.selection(), result.origin())));
+      }
+      return Either.forLeft(List.of(new Location(uri, target.selection())));
+    });
+  }
+
   private List<LocationLink> findLocationLinks(DocumentContext documentContext, DefinitionParams params) {
     Position position = params.getPosition();
 

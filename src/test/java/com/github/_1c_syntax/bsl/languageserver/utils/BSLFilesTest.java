@@ -42,6 +42,18 @@ class BSLFilesTest {
 
   private static final String SRC_MODULE_BSL = "src/Module.bsl";
 
+  @Test
+  void sourceWalkCanRuleOutOneScriptInACompleteTree(@TempDir Path root) throws IOException {
+    var bsl = createBslFile(root, SRC_MODULE_BSL);
+    var result = BSLFiles.discoverSources(root, null, true);
+    assertThat(result.files()).containsExactly(new BSLFiles.SourceFile(bsl.toFile(), Files.size(bsl)));
+    assertThat(result.oneScriptScanRequired()).isFalse();
+
+    Files.writeString(bsl.resolveSibling("LIB.CONFIG"), "");
+    assertThat(BSLFiles.discoverSources(root, null, true).oneScriptScanRequired()).isTrue();
+    assertThat(BSLFiles.discoverSources(root, List.of("src"), true).oneScriptScanRequired()).isTrue();
+  }
+
   /** Без excludePaths возвращаются все .bsl/.os файлы внутри корня. */
   @Test
   void listBslFilesReturnsAllBslFilesWhenNoExclusions(@TempDir Path projectRoot) throws IOException {

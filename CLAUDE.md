@@ -195,6 +195,7 @@ java -jar build/libs/bsl-language-server-*-exec.jar --help    # запуск; п
 - **Сообщения коммитов — по [Conventional Commits](https://www.conventionalcommits.org/)**:
   `type(scope): описание` (типы: `feat`, `fix`, `docs`, `refactor`, `test`, `build`, `ci`, `chore`,
   `perf`, `style`). Например: `feat(diagnostics): add NewDiagnostic` / `fix(providers): …`.
+- Каждый коммит версии `try2.N` отмечай аннотированным тегом `try2.N` на том же коммите.
 
 ### Работа в git worktree
 

@@ -85,20 +85,19 @@ public class HoverTool {
     @McpToolParam(required = true, description = McpToolParams.CHARACTER)
     int character
   ) {
-    return documentReader.analyze(file, documentContext -> {
-      var params = new HoverParams(
-        new TextDocumentIdentifier(documentContext.getUri().toString()),
-        new Position(line, character)
-      );
+    var position = new Position(line, character);
+    return documentReader.cached(file, document -> hoverProvider.cachedKeywordHover(document, position))
+      .map(hover -> toResult(file, hover))
+      .orElseGet(() -> documentReader.analyze(file, document -> {
+        var params = new HoverParams(new TextDocumentIdentifier(document.getUri().toString()), position);
+        return hoverProvider.getHover(document, params).map(hover -> toResult(file, hover))
+          .orElseGet(() -> new Result(file, null, null));
+      }));
+  }
 
-      return hoverProvider.getHover(documentContext, params)
-        .map(hover -> new Result(
-          file,
-          contents(hover),
-          hover.getRange() == null ? null : RangeDto.from(hover.getRange())
-        ))
-        .orElseGet(() -> new Result(file, null, null));
-    });
+  private static Result toResult(String file, Hover hover) {
+    var range = hover.getRange();
+    return new Result(file, contents(hover), range == null ? null : RangeDto.from(range));
   }
 
   private static String contents(Hover hover) {

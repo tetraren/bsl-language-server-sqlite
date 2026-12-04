@@ -58,10 +58,8 @@ import org.jspecify.annotations.Nullable;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.ApplicationEvent;
 
-import java.io.File;
 import java.net.URI;
 import java.nio.file.Path;
-import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -141,8 +139,10 @@ public class EventPublisherAspect {
   @AfterReturning("Pointcuts.isDocumentContext() && Pointcuts.isRebuildCall()")
   public void documentContextRebuild(JoinPoint joinPoint) {
     var documentContext = (DocumentContext) joinPoint.getThis();
-    publishEvent(new DocumentContextContentChangedEvent(
-      documentContext, documentContext.isContentChangedOnLastRebuild()));
+    var changed = documentContext.isContentChangedOnLastRebuild();
+    if (changed || !documentContext.retainsSnapshotContent()) {
+      publishEvent(new DocumentContextContentChangedEvent(documentContext, changed));
+    }
   }
 
   @AfterReturning(
@@ -157,8 +157,8 @@ public class EventPublisherAspect {
     }
   }
 
-  @AfterReturning("Pointcuts.isServerContext() && Pointcuts.isPopulateContextCall() && args(files)")
-  public void serverContextPopulated(JoinPoint joinPoint, Collection<File> files) {
+  @AfterReturning("Pointcuts.isServerContext() && Pointcuts.isPopulateContextCall()")
+  public void serverContextPopulated(JoinPoint joinPoint) {
     publishEvent(new ServerContextPopulatedEvent((ServerContext) joinPoint.getThis()));
   }
 
@@ -234,7 +234,7 @@ public class EventPublisherAspect {
     var uri = URI.create(workspaceFolder.getUri());
     // Публикуем только если контекст ещё существует — сам контекст в payload не передаём,
     // подписчики при необходимости резолвят его по URI через ServerContextProvider.
-    if (provider.getServerContextUnsafe(uri).isPresent()) {
+    if (provider.getAllContexts().containsKey(uri) || provider.getServerContextUnsafe(uri).isPresent()) {
       publishEvent(new BeforeWorkspaceRemovedEvent(provider, uri));
     }
   }
@@ -246,7 +246,7 @@ public class EventPublisherAspect {
   }
 
   @AfterReturning(
-    pointcut = "Pointcuts.isOScriptLibraryIndex() && Pointcuts.isReindexCall() && args(serverContext)",
+    pointcut = "Pointcuts.isOScriptLibraryIndex() && Pointcuts.isReindexCall() && args(serverContext, *)",
     returning = "configs"
   )
   public void oscriptLibraryIndexed(JoinPoint joinPoint, ServerContext serverContext, List<Path> configs) {

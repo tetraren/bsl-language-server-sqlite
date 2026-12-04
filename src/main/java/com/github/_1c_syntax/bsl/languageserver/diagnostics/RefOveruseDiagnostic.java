@@ -31,7 +31,6 @@ import com.github._1c_syntax.bsl.languageserver.utils.Trees;
 import com.github._1c_syntax.bsl.mdo.TabularSection;
 import com.github._1c_syntax.bsl.mdo.TabularSectionOwner;
 import com.github._1c_syntax.bsl.parser.SDBLParser;
-import com.github._1c_syntax.bsl.types.ConfigurationSource;
 import com.github._1c_syntax.bsl.types.MDOType;
 import com.github._1c_syntax.bsl.types.MdoReference;
 import com.github._1c_syntax.utils.CaseInsensitivePattern;
@@ -237,14 +236,10 @@ public class RefOveruseDiagnostic extends AbstractSDBLVisitorDiagnostic {
   }
 
   private List<String> getTabularSectionNames(SDBLParser.MdoContext mdo) {
-    final var configuration = documentContext.getServerContext()
-      .getConfiguration();
-    if (configuration.getConfigurationSource() == ConfigurationSource.EMPTY) {
-      return Collections.emptyList();
-    }
+    final var server = documentContext.getServerContext();
     return MDOType.fromValue(mdo.type.getText()).stream()
       .map(mdoTypeTabular -> MdoReference.create(mdoTypeTabular, mdo.tableName.getText()))
-      .map(configuration::findChild)
+      .map(server::findMetadata)
       .flatMap(Optional::stream)
       .filter(TabularSectionOwner.class::isInstance)
       .map(TabularSectionOwner.class::cast)

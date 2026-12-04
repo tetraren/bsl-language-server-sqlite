@@ -22,10 +22,17 @@
 package com.github._1c_syntax.bsl.languageserver.mcp.tools;
 
 import com.github._1c_syntax.bsl.languageserver.configuration.Language;
+import com.github._1c_syntax.bsl.languageserver.context.DocumentContext;
+import com.github._1c_syntax.bsl.languageserver.context.FileType;
 import com.github._1c_syntax.bsl.languageserver.mcp.McpDocumentReader;
 import com.github._1c_syntax.bsl.languageserver.mcp.dto.TypeMemberDto;
+import com.github._1c_syntax.bsl.languageserver.types.MetadataCatalogSnapshot;
 import com.github._1c_syntax.bsl.languageserver.types.TypeService;
+import com.github._1c_syntax.bsl.languageserver.types.inferencer.ExpressionAtPosition;
+import com.github._1c_syntax.bsl.languageserver.types.inferencer.ExpressionTypeInferencer;
+import com.github._1c_syntax.bsl.languageserver.types.model.MemberDescriptor;
 import com.github._1c_syntax.bsl.languageserver.types.model.TypeRef;
+import com.github._1c_syntax.bsl.languageserver.types.model.TypeSet;
 import lombok.RequiredArgsConstructor;
 import org.eclipse.lsp4j.Position;
 import org.springframework.ai.mcp.annotation.McpTool;
@@ -35,6 +42,8 @@ import org.springframework.stereotype.Component;
 
 import java.util.Comparator;
 import java.util.List;
+import java.util.Optional;
+import java.util.stream.Stream;
 
 /**
  * MCP-инструмент {@code type_at_position}: выводит тип(ы) выражения под курсором в файле 1С/OneScript
@@ -50,6 +59,7 @@ public class TypeAtPositionTool {
 
   private final McpDocumentReader documentReader;
   private final TypeService typeService;
+  private final MetadataCatalogSnapshot metadataCatalog;
 
   /**
    * Результат вывода типа под курсором.
@@ -87,24 +97,48 @@ public class TypeAtPositionTool {
     @McpToolParam(required = true, description = McpToolParams.CHARACTER)
     int character
   ) {
-    return documentReader.analyze(file, documentContext -> {
-      var position = new Position(line, character);
-      var typeSet = typeService.expressionTypesAt(documentContext, position);
+    var position = new Position(line, character);
+    return documentReader.cached(file, document -> fromSnapshot(file, document, position))
+      .orElseGet(() -> documentReader.analyze(file, document -> {
+        var typeSet = typeService.expressionTypesAt(document, position);
+        return result(file, typeSet, typeSet.refs().stream()
+          .flatMap(ref -> typeService.getMembers(ref, document.getFileType()).stream()));
+      }));
+  }
 
-      var types = typeSet.refs().stream()
-        .map(TypeRef::qualifiedName)
-        .sorted()
-        .toList();
-
-      var members = typeSet.refs().stream()
-        .flatMap(typeRef -> typeService.getMembers(typeRef, documentContext.getFileType()).stream())
-        .filter(member -> !member.generic())
-        .map(member -> TypeMemberDto.from(member, Language.RU))
-        .distinct()
-        .sorted(BY_NAME)
-        .toList();
-
-      return new Result(file, types, members);
+  private Optional<Result> fromSnapshot(String file, DocumentContext document, Position position) {
+    var server = document.getServerContext();
+    var database = server.getReferenceDatabase();
+    if (document.getFileType() != FileType.BSL || !server.canReadClosedSnapshot() || database == null
+        || database.at(document.getUri(), position).isPresent()) {
+      return Optional.empty();
+    }
+    return document.readSnapshotAst().flatMap(ast -> {
+      var expression = ExpressionAtPosition.findExpressionTree(ast, position);
+      if (expression.isEmpty()) {
+        return Optional.of(new Result(file, List.of(), List.of()));
+      }
+      return ExpressionTypeInferencer.literalType(expression.get()).flatMap(typeSet -> {
+        if (typeSet.isEmpty()) {
+          return Optional.of(new Result(file, List.of(), List.of()));
+        }
+        var ref = typeSet.refs().iterator().next();
+        return metadataCatalog.findLiteral(server, ref).flatMap(lookup -> {
+          var details = lookup.details();
+          return details == null ? Optional.empty() : Optional.of(result(file, typeSet, details.members().stream()));
+        });
+      });
     });
+  }
+
+  private static Result result(String file, TypeSet typeSet, Stream<MemberDescriptor> members) {
+    var types = typeSet.refs().stream().map(TypeRef::qualifiedName).sorted().toList();
+    var visibleMembers = members.filter(member -> !member.generic())
+      .map(member -> TypeMemberDto.from(member, Language.RU))
+      .distinct()
+      .sorted(BY_NAME)
+      .toList();
+
+    return new Result(file, types, visibleMembers);
   }
 }

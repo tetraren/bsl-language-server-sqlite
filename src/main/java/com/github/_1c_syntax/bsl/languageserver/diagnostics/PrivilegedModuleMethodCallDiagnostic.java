@@ -21,7 +21,7 @@
  */
 package com.github._1c_syntax.bsl.languageserver.diagnostics;
 
-import com.github._1c_syntax.bsl.languageserver.context.symbol.ModuleSymbol;
+import com.github._1c_syntax.bsl.languageserver.context.MdoRefBuilder;
 import com.github._1c_syntax.bsl.languageserver.diagnostics.metadata.DiagnosticMetadata;
 import com.github._1c_syntax.bsl.languageserver.diagnostics.metadata.DiagnosticParameter;
 import com.github._1c_syntax.bsl.languageserver.diagnostics.metadata.DiagnosticScope;
@@ -35,9 +35,7 @@ import com.github._1c_syntax.bsl.types.ModuleType;
 import lombok.RequiredArgsConstructor;
 import org.eclipse.lsp4j.SymbolKind;
 
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Optional;
+import java.util.HashMap;
 
 @DiagnosticMetadata(
   type = DiagnosticType.SECURITY_HOTSPOT,
@@ -60,45 +58,19 @@ public class PrivilegedModuleMethodCallDiagnostic extends AbstractDiagnostic {
   private boolean validateNestedCalls = VALIDATE_NESTED_CALLS;
 
   private final ReferenceIndex referenceIndex;
-  private List<ModuleSymbol> privilegedModuleSymbols = new ArrayList<>();
 
   @Override
   protected void check() {
-    if (privilegedModuleSymbols.isEmpty()) {
-      privilegedModuleSymbols = getPrivilegedModuleSymbols();
-    }
-    if (privilegedModuleSymbols.isEmpty()) {
+    if (!validateNestedCalls || !documentContext.getServerContext().hasMetadataConfiguration()) {
       return;
     }
-
-    referenceIndex.getReferencesFrom(documentContext.getUri(), SymbolKind.Method).stream()
-      .filter(this::isReferenceToModules)
+    var server = documentContext.getServerContext();
+    var privileged = new HashMap<String, Boolean>();
+    referenceIndex.getReferencesFrom(documentContext.getUri(), SymbolKind.Method, key ->
+      key.moduleType() == ModuleType.CommonModule && privileged.computeIfAbsent(key.mdoRef(), reference ->
+        MdoRefBuilder.parseMetadataReference(reference).flatMap(server::findMetadata).filter(CommonModule.class::isInstance)
+          .map(CommonModule.class::cast).map(CommonModule::isPrivileged).orElse(false)))
       .forEach(this::fireIssue);
-  }
-
-  private List<ModuleSymbol> getPrivilegedModuleSymbols() {
-    return documentContext.getServerContext().getConfiguration().getCommonModules()
-      .stream()
-      .filter(CommonModule::isPrivileged)
-      .flatMap(mdCommonModule -> getPrivilegedModuleSymbol(mdCommonModule).stream())
-      .toList();
-  }
-
-  private Optional<ModuleSymbol> getPrivilegedModuleSymbol(CommonModule mdCommonModule) {
-    return documentContext.getServerContext().getDocument(mdCommonModule.getMdoRef(), ModuleType.CommonModule)
-      .map(documentContext1 -> documentContext1.getSymbolTree().getModule());
-  }
-
-  private boolean isReferenceToModules(Reference reference) {
-    if (!validateNestedCalls && reference.uri().equals(documentContext.getUri())) {
-      return false;
-    }
-    return reference.getSourceDefinedSymbol()
-      .flatMap(sourceDefinedSymbol -> sourceDefinedSymbol.getRootParent(SymbolKind.Module))
-      .filter(ModuleSymbol.class::isInstance)
-      .map(ModuleSymbol.class::cast)
-      .filter(privilegedModuleSymbols::contains)
-      .isPresent();
   }
 
   private void fireIssue(Reference reference) {

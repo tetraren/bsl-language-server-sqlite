@@ -27,11 +27,11 @@ import com.github._1c_syntax.bsl.types.MDOType;
 import com.github._1c_syntax.bsl.types.MdoReference;
 import com.github._1c_syntax.utils.StringInterner;
 import lombok.experimental.UtilityClass;
-import org.antlr.v4.runtime.tree.ParseTree;
 import org.antlr.v4.runtime.tree.TerminalNode;
 import org.jspecify.annotations.Nullable;
 
 import java.util.List;
+import java.util.Optional;
 
 /**
  * Утилитный класс для построения ссылок на объекты метаданных (MDO).
@@ -77,6 +77,22 @@ public class MdoRefBuilder {
     return stringInterner.intern(mdoRef);
   }
 
+  /** Resolves a reference read from storage even when MDClasses has not interned it in this JVM. */
+  public static Optional<MdoReference> parseMetadataReference(String value) {
+    var known = MdoReference.find(value);
+    if (known.isPresent() || value.indexOf('.') < 0 || value.indexOf(':') >= 0) {
+      return known;
+    }
+    try {
+      var parsed = MdoReference.create(value);
+      // MDClasses can skip unrecognized path components while parsing.
+      return value.equalsIgnoreCase(parsed.getMdoRef()) || value.equalsIgnoreCase(parsed.getMdoRefRu())
+        ? Optional.of(parsed) : Optional.empty();
+    } catch (IllegalArgumentException | IndexOutOfBoundsException invalid) {
+      return Optional.empty();
+    }
+  }
+
   /**
    * Формирует ссылку на объект-владелец свойства
    *
@@ -106,7 +122,8 @@ public class MdoRefBuilder {
     }
 
     // предполагаем, что это вызов метода общего модуля
-    var commonModule = documentContext.getServerContext().findCommonModule(identifier.getText());
+    var name = identifier.getText();
+    var commonModule = documentContext.getServerContext().findCommonModule(name);
     if (commonModule.isPresent()) {
       return commonModule.get().getMdoRef();
     }
@@ -121,7 +138,7 @@ public class MdoRefBuilder {
 
     // раз не общий модуль, то нужно определить тип метаданного и, если у него есть модуль менеджера, вызвать метод
     // todo такой подход не дает использовать ссылки на методы платформенных объектов
-    var mdoType = MDOType.fromValue(identifier.getText());
+    var mdoType = MDOType.fromValue(name);
     if (mdoType.isPresent()) {
       return MdoReference.create(mdoType.get(), mdoName).getMdoRef();
     }
@@ -129,12 +146,12 @@ public class MdoRefBuilder {
   }
 
   private String getMdoName(List<? extends BSLParser.ModifierContext> modifiers) {
-    return modifiers.stream()
-      .limit(1)
-      .findFirst()
-      .map(BSLParser.ModifierContext::accessProperty)
+    if (modifiers.isEmpty()) {
+      return "";
+    }
+    return Optional.ofNullable(modifiers.getFirst().accessProperty())
       .map(BSLParser.AccessPropertyContext::IDENTIFIER)
-      .map(ParseTree::getText)
+      .map(TerminalNode::getText)
       .orElse("");
   }
 }

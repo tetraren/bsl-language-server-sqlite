@@ -202,6 +202,9 @@ public class SymbolTypeIndex {
   @Order(100)
   @EventListener
   public synchronized void handleServerContextPopulated(ServerContextPopulatedEvent event) {
+    if (event.getSource().getReferenceDatabase() != null) {
+      return;
+    }
     Set<URI> rebuilt = ConcurrentHashMap.newKeySet();
     rebuiltAfterPopulation.set(rebuilt);
     try {
@@ -237,6 +240,9 @@ public class SymbolTypeIndex {
    * @param documentContext документ.
    */
   public void reindexDeclared(DocumentContext documentContext) {
+    if (documentContext.getServerContext().getReferenceDatabase() != null) {
+      return;
+    }
     var uri = documentContext.getUri();
 
     var previous = indexedByUri.remove(uri);
@@ -253,7 +259,25 @@ public class SymbolTypeIndex {
   /**
    * @return объявленные типы возвращаемого значения метода либо пустой {@link TypeSet}.
    */
+  private final ThreadLocal<Set<MethodSymbol>> resolvingDeclarations = ThreadLocal.withInitial(HashSet::new);
+
   public TypeSet getDeclaredReturnTypes(MethodSymbol method) {
+    var owner = method.getOwner();
+    if (owner.getServerContext().getReferenceDatabase() != null) {
+      var active = resolvingDeclarations.get();
+      if (active.size() >= 10 || !active.add(method)) {
+        return TypeSet.EMPTY;
+      }
+      try {
+        return method.getDescription().map(description -> resolveTypes(description.getReturnedValue(),
+          new ResolutionContext(owner, owner.getFileType(), new HashSet<>(active)))).orElse(TypeSet.EMPTY);
+      } finally {
+        active.remove(method);
+        if (active.isEmpty()) {
+          resolvingDeclarations.remove();
+        }
+      }
+    }
     return declaredReturnTypes.getOrDefault(method, TypeSet.EMPTY);
   }
 
@@ -284,7 +308,17 @@ public class SymbolTypeIndex {
    * @return типы возвращаемого значения; {@link TypeSet#EMPTY}, если ни один источник
    *     ничего не дал.
    */
+  @org.springframework.beans.factory.annotation.Autowired
+  private org.springframework.beans.factory.ObjectProvider<com.github._1c_syntax.bsl.languageserver.types.inferencer.ExpressionTypeInferencer> snapshotInferencer;
+
   public TypeSet getReturnTypes(MethodSymbol method) {
+    var owner = method.getOwner();
+    var disk = owner.getServerContext().getReferenceDatabase();
+    if (disk != null) {
+      var inferred = disk.returnTypes(owner.getUri(), method.getName()).orElseGet(() ->
+        method.isFunction() ? snapshotInferencer.getObject().snapshotMethodBody(method) : TypeSet.EMPTY);
+      return getReturnTypes(method, inferred);
+    }
     var inferred = inferredReturnTypes.get(method);
     var declared = getDeclaredReturnTypes(method);
     if (inferred == null || inferred.isEmpty()) {

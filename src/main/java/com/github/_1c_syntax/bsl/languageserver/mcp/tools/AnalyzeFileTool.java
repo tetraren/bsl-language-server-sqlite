@@ -21,9 +21,11 @@
  */
 package com.github._1c_syntax.bsl.languageserver.mcp.tools;
 
-import com.github._1c_syntax.bsl.languageserver.mcp.dto.DiagnosticDto;
 import com.github._1c_syntax.bsl.languageserver.mcp.McpDocumentReader;
+import com.github._1c_syntax.bsl.languageserver.mcp.dto.DiagnosticDto;
+import com.github._1c_syntax.bsl.languageserver.providers.DiagnosticProvider;
 import lombok.RequiredArgsConstructor;
+import org.eclipse.lsp4j.Diagnostic;
 import org.springframework.ai.mcp.annotation.McpTool;
 import org.springframework.ai.mcp.annotation.McpToolParam;
 import org.springframework.context.annotation.Profile;
@@ -42,6 +44,7 @@ import java.util.List;
 public class AnalyzeFileTool {
 
   private final McpDocumentReader documentReader;
+  private final DiagnosticProvider diagnosticProvider;
 
   /**
    * Результат анализа файла.
@@ -72,11 +75,12 @@ public class AnalyzeFileTool {
     @McpToolParam(required = true, description = McpToolParams.FILE)
     String file
   ) {
-    return documentReader.analyze(file, documentContext -> {
-      var diagnostics = documentContext.getDiagnostics().stream()
-        .map(DiagnosticDto::from)
-        .toList();
-      return new Result(file, diagnostics.size(), diagnostics);
-    });
+    return documentReader.cached(file, diagnosticProvider::cachedDiagnostics)
+      .map(diagnostics -> result(file, diagnostics))
+      .orElseGet(() -> documentReader.analyze(file, document -> result(file, document.getDiagnostics())));
+  }
+
+  private static Result result(String file, List<Diagnostic> diagnostics) {
+    return new Result(file, diagnostics.size(), diagnostics.stream().map(DiagnosticDto::from).toList());
   }
 }

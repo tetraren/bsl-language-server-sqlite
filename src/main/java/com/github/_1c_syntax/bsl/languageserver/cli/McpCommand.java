@@ -34,6 +34,7 @@ import java.util.Locale;
 import java.util.concurrent.Callable;
 
 import static picocli.CommandLine.Option;
+import static picocli.CommandLine.Mixin;
 
 /**
  * Запуск сервера в режиме Model Context Protocol (MCP).
@@ -89,6 +90,24 @@ public class McpCommand implements Callable<Integer> {
     paramLabel = "<protocol>",
     defaultValue = PROTOCOL_STDIO)
   private String protocol;
+
+  @Mixin
+  private PersistentCacheOptions persistentCacheOptions;
+
+  @Option(names = "--hub-managed", description = "Enable the internal BSL Hub workspace API over Streamable HTTP")
+  private boolean hubManaged;
+
+  @Option(names = "--hub-external-roots", description = "Allow indexing external Windows project directories directly in --hub-managed mode")
+  private boolean hubExternalRoots;
+
+  @Option(names = "--hub-workspace-root", paramLabel = "<path>", description = "Managed workspace root directory for --hub-managed mode")
+  private String hubWorkspaceRoot;
+
+  @Option(names = "--hub-cache-root", paramLabel = "<path>", description = "SQLite index cache root directory for --hub-managed mode")
+  private String hubCacheRoot;
+
+  @Option(names = "--hub-control-token-file", paramLabel = "<path>", description = "Service control token file path for --hub-managed mode")
+  private String hubControlTokenFile;
 
   private final GlobalLanguageServerConfiguration globalConfiguration;
   private final ObjectProvider<McpShutdownSignal> shutdownSignalProvider;

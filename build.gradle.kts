@@ -40,11 +40,33 @@ repositories {
 
 
 group = "io.github.1c-syntax"
+
+// Backport the reader fix against the matching library ABI.
+val mdclassesVersion = "0.21.0"
+val bslCommonLibraryVersion = "0.12.5"
+sourceSets.main {
+    java.srcDir("third-party/mdclasses/$mdclassesVersion")
+    java.srcDir("third-party/bsl-common-library/$bslCommonLibraryVersion")
+}
+
+val developmentVersion = project.version.toString()
 gitVersioning.apply {
     refs {
         describeTagFirstParent = false
         tag("v(?<tagVersion>[0-9].*)") {
             version = "\${ref.tagVersion}\${dirty}"
+        }
+
+        tag("(?<tagVersion>[0-9]+\\.[0-9]+\\.[0-9]+)") {
+            version = "\${ref.tagVersion}\${dirty}"
+        }
+
+        branch("main") {
+            version = developmentVersion
+        }
+
+        branch("try2") {
+            version = developmentVersion
         }
 
         branch("develop") {
@@ -69,6 +91,7 @@ gitProperties {
 val languageToolVersion = "6.8"
 
 dependencies {
+    implementation("org.xerial:sqlite-jdbc:3.54.1.0")
 
     // RUNTIME
 
@@ -100,8 +123,14 @@ dependencies {
     // 1c-syntax
     api("io.github.1c-syntax:bsl-parser:0.41.0")
     api("io.github.1c-syntax:utils:0.10.1")
-    api("io.github.1c-syntax:mdclasses:0.21.0")
-    api("io.github.1c-syntax:bsl-common-library:0.12.5")
+    api("io.github.1c-syntax:mdclasses") {
+        version { strictly(mdclassesVersion) }
+    }
+    // mdclasses supplies XStream on the runtime classpath.
+    compileOnly("com.thoughtworks.xstream:xstream:1.4.21")
+    api("io.github.1c-syntax:bsl-common-library") {
+        version { strictly(bslCommonLibraryVersion) }
+    }
     api("io.github.1c-syntax:supportconf:0.17.1")
     api("io.github.1c-syntax:bsl-context:0.10.2")
 
@@ -420,7 +449,7 @@ tasks.javadoc {
 
 spotless {
     java {
-        targetExclude("**/AbstractObjectPool.java")
+        targetExclude("**/AbstractObjectPool.java", "third-party/**")
         licenseHeaderFile(rootProject.file("license/HEADER.txt"), "package ").updateYearWithLatest(true)
     }
 }

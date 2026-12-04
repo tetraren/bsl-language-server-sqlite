@@ -138,9 +138,13 @@ public class TypeRelationIndex extends AbstractOScriptLazyIndex {
     parentNameByUri.clear();
     implementorUrisByInterfaceName.clear();
     interfaceNamesByUri.clear();
-    for (var document : serverContext.getDocuments().values()) {
-      if (document.getFileType() == FileType.OS) {
-        indexDocument(document);
+    var documents = serverContext.getDocuments();
+    for (var uri : documents.keySet()) {
+      if (DocumentContext.computeFileType(uri) == FileType.OS) {
+        var document = documents.get(uri);
+        if (document != null && document.getFileType() == FileType.OS) {
+          indexDocument(document);
+        }
       }
     }
   }

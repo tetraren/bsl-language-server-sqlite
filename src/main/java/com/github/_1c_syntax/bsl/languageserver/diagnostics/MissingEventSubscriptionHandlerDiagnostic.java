@@ -30,7 +30,7 @@ import com.github._1c_syntax.bsl.languageserver.diagnostics.metadata.DiagnosticT
 import com.github._1c_syntax.bsl.languageserver.utils.Ranges;
 import com.github._1c_syntax.bsl.mdo.CommonModule;
 import com.github._1c_syntax.bsl.mdo.EventSubscription;
-import com.github._1c_syntax.bsl.types.ConfigurationSource;
+import com.github._1c_syntax.bsl.types.MDOType;
 import com.github._1c_syntax.bsl.types.ModuleType;
 import org.eclipse.lsp4j.Range;
 
@@ -58,18 +58,13 @@ public class MissingEventSubscriptionHandlerDiagnostic extends AbstractDiagnosti
   @Override
   protected void check() {
 
-    var configuration = documentContext.getServerContext().getConfiguration();
-    if (configuration.getConfigurationSource() == ConfigurationSource.EMPTY) {
-      return;
-    }
-
     diagnosticRange = documentContext.getSymbolTree().getModule().getSelectionRange();
     if (Ranges.isEmpty(diagnosticRange)) {
       return;
     }
 
     // для анализа выбираются все имеющиеся подписки на события
-    configuration.getEventSubscriptions()
+    documentContext.getServerContext().metadataObjects(MDOType.EVENT_SUBSCRIPTION, EventSubscription.class)
       .forEach((EventSubscription eventSubs) -> {
         // проверка на пустой обработчик
         if (eventSubs.getHandler().isEmpty()) {

@@ -22,6 +22,7 @@
 package com.github._1c_syntax.bsl.languageserver.mcp;
 
 import com.github._1c_syntax.bsl.languageserver.context.ServerContextProvider;
+import com.github._1c_syntax.bsl.languageserver.context.ServerContext;
 import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.Nullable;
 import org.springframework.context.annotation.Profile;
@@ -61,18 +62,45 @@ public class McpWorkspaceResolver {
    *   зарегистрированных папок и указание на {@code register_workspace_folder}.
    */
   public URI resolveWorkspaceFolderUri(@Nullable String requestedFolder) {
-    var registeredFolders = serverContextProvider.getAllContexts().keySet();
+    var context = registeredContext(requestedFolder);
+    context.prepareSnapshotServices();
+    return context.getWorkspaceUri();
+  }
+
+  /**
+   * Найти зарегистрированную рабочую папку без подготовки сервисов снимка.
+   *
+   * @param requestedFolder URI рабочей папки либо путь к ней.
+   * @return URI зарегистрированной рабочей папки.
+   * @throws IllegalArgumentException Если папка не указана или не зарегистрирована.
+   */
+  public URI resolveRegisteredWorkspaceFolderUri(@Nullable String requestedFolder) {
+    if (requestedFolder != null) {
+      // The exact registry URI stays valid when the directory has disappeared.
+      for (var registered : serverContextProvider.getAllContexts().keySet()) {
+        if (registered.toString().equals(requestedFolder)) {
+          return registered;
+        }
+      }
+    }
+    return registeredContext(requestedFolder).getWorkspaceUri();
+  }
+
+  /** Validates the workspace before the caller chooses how much preparation it needs. */
+  public ServerContext registeredContext(@Nullable String requestedFolder) {
+    var contexts = serverContextProvider.getAllContexts();
+    var registeredFolders = contexts.keySet();
     if (requestedFolder == null || requestedFolder.isBlank()) {
       throw new IllegalArgumentException(
         "Workspace folder is required: every folder-scoped BSL tool must say which workspace "
           + "folder to answer for. " + McpWorkspaceFolders.registrationHint(registeredFolders));
     }
     var normalized = McpWorkspaceFolders.toWorkspaceFolderUri(requestedFolder);
-    return registeredFolders.stream()
-      .filter(uri -> uri.equals(normalized))
-      .findFirst()
-      .orElseThrow(() -> new IllegalArgumentException(
-        "No registered workspace folder matches: " + requestedFolder + ". "
-          + McpWorkspaceFolders.registrationHint(registeredFolders)));
+    var context = contexts.get(normalized);
+    if (context == null) {
+      throw new IllegalArgumentException("No registered workspace folder matches: " + requestedFolder + ". "
+        + McpWorkspaceFolders.registrationHint(registeredFolders));
+    }
+    return context;
   }
 }

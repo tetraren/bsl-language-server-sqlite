@@ -31,6 +31,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
 import java.util.function.BiFunction;
@@ -65,6 +66,7 @@ public class McpToolSpecificationsBootstrapWrapper implements BeanPostProcessor 
   private static final String SPRING_AI_TOOL_SPECS_BEAN_NAME = "toolSpecs";
 
   private final ObjectProvider<McpRootsBootstrapper> rootsBootstrapper;
+  private final ObjectProvider<HubWorkspaceService> managedWorkspaces;
 
   @Override
   public Object postProcessAfterInitialization(Object bean, String beanName) {
@@ -84,6 +86,10 @@ public class McpToolSpecificationsBootstrapWrapper implements BeanPostProcessor 
     BiFunction<McpSyncServerExchange, CallToolRequest, CallToolResult> original
   ) {
     return (McpSyncServerExchange exchange, CallToolRequest request) -> {
+      var managed = managedWorkspaces.getIfAvailable();
+      if (managed != null) {
+        return managedCall(managed, exchange, request, original);
+      }
       try {
         rootsBootstrapper.getObject().bootstrapIfNeeded(exchange);
       } catch (RuntimeException e) {
@@ -101,5 +107,29 @@ public class McpToolSpecificationsBootstrapWrapper implements BeanPostProcessor 
           .build();
       }
     };
+  }
+
+  private CallToolResult managedCall(HubWorkspaceService managed, McpSyncServerExchange exchange,
+                                     CallToolRequest request,
+                                     BiFunction<McpSyncServerExchange, CallToolRequest, CallToolResult> handler) {
+    if (exchange == null || !(exchange.transportContext().get(HubMcpConfiguration.SCOPE)
+      instanceof HubWorkspaceService.ReadScope scope)) {
+      return managedError("Managed workspace scope is required");
+    }
+    try {
+      boolean list = McpWorkspaceFolders.LIST_TOOL.equals(request.name());
+      var args = request.arguments() == null ? java.util.Map.<String, Object>of() : request.arguments();
+      var result = managed.read(scope, args, list, () -> handler.apply(exchange, request));
+      return Boolean.TRUE.equals(result.isError()) ? managedError("BSL tool failed for the selected workspace") : result;
+    } catch (ResponseStatusException failure) {
+      return managedError(failure.getReason());
+    } catch (VirtualMachineError | LinkageError failure) {
+      LOGGER.error("Managed MCP tool {} failed: {}", request.name(), failure.getClass().getSimpleName());
+      return managedError("Analyzer failed while reading the workspace");
+    }
+  }
+
+  private static CallToolResult managedError(String message) {
+    return CallToolResult.builder().isError(true).addTextContent(message).build();
   }
 }

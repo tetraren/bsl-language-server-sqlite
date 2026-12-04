@@ -25,6 +25,7 @@ import com.github._1c_syntax.bsl.languageserver.context.DocumentContext;
 import com.github._1c_syntax.bsl.languageserver.context.FileType;
 import com.github._1c_syntax.bsl.languageserver.context.events.DocumentContextContentChangedEvent;
 import com.github._1c_syntax.bsl.languageserver.context.symbol.MethodSymbol;
+import com.github._1c_syntax.bsl.languageserver.context.symbol.ModuleSymbol;
 import com.github._1c_syntax.bsl.languageserver.context.symbol.VariableSymbol;
 import com.github._1c_syntax.bsl.languageserver.infrastructure.WorkspaceScope;
 
@@ -54,6 +55,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.Supplier;
+import com.github._1c_syntax.bsl.languageserver.references.model.ReferenceDatabase;
 import java.util.Set;
 import com.github._1c_syntax.bsl.languageserver.types.oscript.extends_.OScriptExtends;
 import com.github._1c_syntax.bsl.languageserver.types.oscript.extends_.TypeRelations;
@@ -155,7 +158,22 @@ public class OScriptModuleMembersProvider {
    * же workspace-scope, что и индексация).
    */
   public void register(DocumentContext documentContext) {
-    var uri = documentContext.getUri();
+    var module = documentContext.getSymbolTree().getModule();
+    if (documentContext.hasPersistentIndex()) {
+      module = module.declaration();
+    }
+    register(documentContext.getUri(), documentContext.getModuleType(), () -> documentContext,
+      module, oScriptIterable.isIterable(documentContext));
+  }
+
+  public void registerSnapshot(URI uri, ModuleType type, Supplier<DocumentContext> document, ReferenceDatabase database) {
+    var saved = database.moduleDeclaration(uri, document)
+      .orElseThrow(() -> new IllegalStateException("Missing OneScript snapshot: " + uri));
+    register(uri, type, saved.module()::getOwner, saved.module(), saved.iterable());
+  }
+
+  private void register(URI uri, ModuleType type, Supplier<DocumentContext> document, ModuleSymbol module,
+                        boolean iterable) {
     var libraryEntries = oScriptLibraryIndex.findEntriesByUri(uri);
     if (libraryEntries.isEmpty()) {
       // не библиотечный .os — регистрируем по basename как USER-тип.
@@ -163,39 +181,37 @@ public class OScriptModuleMembersProvider {
       // с идентификатором типа в исходном коде (NFC). См. OScriptLibraryIndex#nameKey.
       var baseName = java.text.Normalizer.normalize(
         FilenameUtils.getBaseName(uri.getPath()), java.text.Normalizer.Form.NFC);
-      registerOne(documentContext, baseName, null);
+      registerOne(uri, type, document, baseName, null, module, iterable);
       return;
     }
     // Для библиотечного файла регистрируем каждую роль (модуль и/или класс)
     // под её qualifiedName из lib.config.
     for (var entry : libraryEntries) {
-      registerOne(documentContext, entry.qualifiedName(), entry);
+      registerOne(uri, type, document, entry.qualifiedName(), entry, module, iterable);
     }
   }
 
-  private void registerOne(DocumentContext documentContext, String qualifiedName,
-                           OScriptLibraryIndex.LibraryEntry libraryEntry) {
+  private void registerOne(URI uri, ModuleType type, Supplier<DocumentContext> document, String qualifiedName,
+                           OScriptLibraryIndex.LibraryEntry libraryEntry, ModuleSymbol module, boolean iterable) {
     if (qualifiedName == null || qualifiedName.isBlank()) {
       return;
     }
-    var uri = documentContext.getUri();
     var names = registeredByUri.computeIfAbsent(uri, k -> java.util.concurrent.ConcurrentHashMap.newKeySet());
     var firstTimeForName = names.add(qualifiedName);
 
-    var module = documentContext.getSymbolTree().getModule();
-    var ref = typeRegistry.registerUserType(qualifiedName, module, FileType.OS);
+    var ref = typeRegistry.registerUserType(qualifiedName, module, FileType.OS, uri);
 
     // Признак обходимой коллекции (&Обходимое) выставляется при каждой
     // регистрации, а не только при первой: так добавление/удаление аннотации
     // подхватывается hot-reload без ре-регистрации типа.
-    typeRegistry.setUserTypeIterable(ref, oScriptIterable.isIterable(documentContext), FileType.OS);
+    typeRegistry.setUserTypeIterable(ref, iterable, FileType.OS);
 
     if (firstTimeForName) {
-      typeRegistry.registerMemberSource(ref, () -> collectMembers(documentContext), FileType.OS);
+      typeRegistry.registerMemberSource(ref, () -> collectMembers(document.get()), FileType.OS);
       if (libraryEntry != null) {
         if (libraryEntry.kind() == OScriptLibraryIndex.EntryKind.CLASS) {
-          typeRegistry.registerConstructorSource(ref, () -> collectConstructors(documentContext, ref), FileType.OS);
-          registerInheritedMembers(documentContext, ref);
+          typeRegistry.registerConstructorSource(ref, () -> collectConstructors(document.get(), ref), FileType.OS);
+          registerInheritedMembers(document, ref);
           typeRegistry.registerMemberSource(ref, () -> builtinClassMembers(ref), FileType.OS);
           registerSelfTypeUnlessModuleRoleClaimedIt(uri, ref);
         } else if (libraryEntry.kind() == OScriptLibraryIndex.EntryKind.MODULE) {
@@ -209,14 +225,14 @@ public class OScriptModuleMembersProvider {
           // символ не передаём; член собирает сам TypeRegistry (override-source).
           typeRegistry.registerGlobalPropertyType(ref, FileType.OS);
         }
-      } else if (documentContext.getModuleType() == ModuleType.OScriptClass) {
-        typeRegistry.registerConstructorSource(ref, () -> collectConstructors(documentContext, ref), FileType.OS);
-        registerInheritedMembers(documentContext, ref);
+      } else if (type == ModuleType.OScriptClass) {
+        typeRegistry.registerConstructorSource(ref, () -> collectConstructors(document.get(), ref), FileType.OS);
+        registerInheritedMembers(document, ref);
         typeRegistry.registerMemberSource(ref, () -> builtinClassMembers(ref), FileType.OS);
         globalScopeProvider.indexModuleType(uri, ref);
       }
       LOGGER.debug("Registered .os module-as-type: {} -> {} kind={}", uri, qualifiedName,
-        libraryEntry != null ? libraryEntry.kind() : documentContext.getModuleType());
+        libraryEntry != null ? libraryEntry.kind() : type);
     }
   }
 
@@ -249,10 +265,10 @@ public class OScriptModuleMembersProvider {
    * родителя ленивый — он может быть проиндексирован позже наследника, а смена
    * {@code &Расширяет} подхватывается без ре-регистрации (hot-reload).
    */
-  private void registerInheritedMembers(DocumentContext documentContext, TypeRef classRef) {
+  private void registerInheritedMembers(Supplier<DocumentContext> document, TypeRef classRef) {
     typeRegistry.registerMemberSource(
       classRef,
-      () -> typeRelations.inheritedMembers(documentContext, classRef),
+      () -> typeRelations.inheritedMembers(document.get(), classRef),
       FileType.OS
     );
   }

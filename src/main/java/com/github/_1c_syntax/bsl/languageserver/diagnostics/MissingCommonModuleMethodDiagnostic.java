@@ -30,7 +30,6 @@ import com.github._1c_syntax.bsl.languageserver.references.model.LocationReposit
 import com.github._1c_syntax.bsl.languageserver.references.model.OccurrenceType;
 import com.github._1c_syntax.bsl.languageserver.references.model.SymbolOccurrence;
 import com.github._1c_syntax.bsl.languageserver.utils.Trees;
-import com.github._1c_syntax.bsl.types.ConfigurationSource;
 import com.github._1c_syntax.bsl.types.ModuleType;
 import lombok.RequiredArgsConstructor;
 import org.antlr.v4.runtime.ParserRuleContext;
@@ -62,7 +61,7 @@ public class MissingCommonModuleMethodDiagnostic extends AbstractDiagnostic {
 
   @Override
   protected void check() {
-    if (documentContext.getServerContext().getConfiguration().getConfigurationSource() == ConfigurationSource.EMPTY) {
+    if (!documentContext.getServerContext().hasMetadataConfiguration()) {
       return;
     }
     locationRepository.getSymbolOccurrencesByLocationUri(documentContext.getUri())

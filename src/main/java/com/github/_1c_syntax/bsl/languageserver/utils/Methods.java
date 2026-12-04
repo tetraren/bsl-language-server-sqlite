@@ -27,7 +27,6 @@ import org.antlr.v4.runtime.Token;
 
 import java.util.List;
 import java.util.Locale;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 
@@ -121,12 +120,13 @@ public class Methods {
    * @return Токен с именем метода, если найден
    */
   public static Optional<Token> getMethodName(List<? extends BSLParser.ModifierContext> modifiers) {
-    return modifiers.stream()
-      .map(BSLParser.ModifierContext::accessCall)
-      .filter(Objects::nonNull)
-      .map(Methods::getMethodName)
-      .findFirst()
-      .orElse(Optional.empty());
+    for (var modifier : modifiers) {
+      var call = modifier.accessCall();
+      if (call != null) {
+        return getMethodName(call);
+      }
+    }
+    return Optional.empty();
   }
 
   /**

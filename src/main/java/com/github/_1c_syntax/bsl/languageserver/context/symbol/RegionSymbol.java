@@ -133,6 +133,11 @@ public class RegionSymbol implements SourceDefinedSymbol {
   }
 
   @Override
+  public int getRangeStartLine() {
+    return startLine;
+  }
+
+  @Override
   public boolean containsPosition(Position position) {
     return Ranges.containsPosition(startLine, startCharacter, endLine, endCharacter, position);
   }

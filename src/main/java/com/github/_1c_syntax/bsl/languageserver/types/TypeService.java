@@ -40,6 +40,7 @@ import com.github._1c_syntax.bsl.languageserver.types.model.MemberDescriptor;
 import com.github._1c_syntax.bsl.languageserver.types.model.BilingualString;
 import com.github._1c_syntax.bsl.languageserver.types.model.MemberKind;
 import com.github._1c_syntax.bsl.languageserver.types.model.PlatformMetadata;
+import com.github._1c_syntax.bsl.languageserver.types.model.TypeDetails;
 import com.github._1c_syntax.bsl.languageserver.types.model.SignatureDescriptor;
 import com.github._1c_syntax.bsl.languageserver.types.model.TypeKind;
 import com.github._1c_syntax.bsl.languageserver.types.model.TypeRef;
@@ -342,6 +343,21 @@ public class TypeService implements SelfMemberClassifier {
     return result;
   }
 
+  public TypeDetails typeDetails(TypeRef ref, FileType fileType) {
+    return typeDetails(ref, fileType, typeRegistry.getMembers(ref, fileType));
+  }
+
+  public TypeDetails uncachedTypeDetails(TypeRef ref, FileType fileType) {
+    return typeDetails(ref, fileType, typeRegistry.getMembersWithoutCaching(ref, fileType));
+  }
+
+  private TypeDetails typeDetails(TypeRef ref, FileType fileType, Collection<MemberDescriptor> members) {
+    var description = BilingualString.of(getDescription(ref, Language.RU, fileType),
+      getDescription(ref, Language.EN, fileType));
+    return new TypeDetails(ref, description, List.copyOf(members), getConstructors(ref, fileType),
+      definingUri(ref).orElse(null), getTypeMetadata(ref, fileType));
+  }
+
   /**
    * Описание типа (текст для hover). Фильтрует описания по скоупу языка (BSL/OS) —
    * когда один и тот же {@link TypeRef} имеет разные описания в BSL и OS.
@@ -527,7 +543,8 @@ public class TypeService implements SelfMemberClassifier {
    */
   public Optional<URI> definingUri(TypeRef typeRef) {
     return switch (typeRef.kind()) {
-      case USER -> userTypeDeclaration(typeRef).map(symbol -> symbol.getOwner().getUri());
+      case USER -> typeRegistry.get(typeRef) instanceof UserType userType
+        ? userType.getDeclarationUri() : Optional.empty();
       case CONFIGURATION -> globalScopeProvider.uriByModuleTypeRef(typeRef);
       default -> Optional.empty();
     };

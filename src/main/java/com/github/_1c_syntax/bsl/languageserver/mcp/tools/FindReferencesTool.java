@@ -82,6 +82,12 @@ public class FindReferencesTool {
     @McpToolParam(required = true, description = McpToolParams.CHARACTER)
     int character
   ) {
+    var cached = documentReader.cached(file, doc -> doc.getServerContext().getReferenceDatabase()
+      .references(doc.getUri(), new Position(line, character), true).map(locations ->
+        new Result(file, locations.size(), locations.stream().map(LocationDto::from).toList())));
+    if (cached.isPresent()) {
+      return cached.get();
+    }
     return documentReader.read(file, documentContext -> {
       var params = new ReferenceParams();
       params.setPosition(new Position(line, character));

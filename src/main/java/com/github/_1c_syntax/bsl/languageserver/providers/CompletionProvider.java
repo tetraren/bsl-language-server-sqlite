@@ -807,6 +807,9 @@ public final class CompletionProvider {
     // CompletionItemKind выводится из типа-значения. К library-сущностям
     // применяется library-gating (#Использовать / свой пакет / implicit) через
     // libraryNameVisible; платформенные и конфигурационные имена не ограничиваются.
+    if (query.document().getServerContext().isCatalogRestored()) {
+      query.document().getServerContext().prepareGlobalMembers(query.fileType());
+    }
     for (var ctx : globalScopeProvider.globalProperties(query.fileType())) {
       var name = ctx.displayName(query.language());
       if (!matches(name, query.prefix()) || isGenericTemplateName(name)
@@ -1229,8 +1232,8 @@ public final class CompletionProvider {
       // Для source-defined членов (например, экспортных методов общего модуля) вид берётся
       // прямо из символа-источника, чтобы иконка совпадала со структурой документа; для
       // платформенных членов без символа — переданный methodKind.
-      var sourceSymbol = member.sourceSymbol();
-      item.setKind(sourceSymbol == null ? methodKind : methodCompletionKind(sourceSymbol.getSymbolKind()));
+      var symbolKind = member.sourceSymbolKind();
+      item.setKind(symbolKind == null ? methodKind : methodCompletionKind(symbolKind));
       applyCallableInsertText(item, displayName, memberHasParameters(member));
       applyMethodDetail(item, member, scriptVariant);
     } else {
@@ -1720,10 +1723,9 @@ public final class CompletionProvider {
     // У платформенных/конфигурационных членов source-символа нет, поэтому
     // берём bilingual-описание в языке ScriptVariant, иначе документация
     // всегда оставалась бы на русском (primary).
-    var purpose = member.getSourceSymbol()
-      .map(symbol -> symDesc.getPurposeDescription())
-      .filter(doc -> !doc.isBlank())
-      .orElseGet(() -> member.displayDescription(scriptVariant));
+    var sourcePurpose = symDesc.getPurposeDescription();
+    var purpose = member.hasSourceSymbol() && !sourcePurpose.isBlank()
+      ? sourcePurpose : member.displayDescription(scriptVariant);
     var sb = new StringBuilder();
     // Сам факт устаревания клиенту сообщает родной механизм LSP (markDeprecated:
     // CompletionItemTag.Deprecated или legacy-флаг deprecated) — текстовая пометка

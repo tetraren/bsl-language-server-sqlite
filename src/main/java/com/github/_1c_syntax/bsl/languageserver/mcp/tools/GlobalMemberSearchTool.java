@@ -131,8 +131,9 @@ public class GlobalMemberSearchTool {
       : EnumSet.copyOf(categories);
     var lowerQuery = query == null || query.isBlank() ? null : query.toLowerCase(Locale.ROOT);
 
-    try (var ignored = WorkspaceContextHolder.forUri(
-      workspaceResolver.resolveWorkspaceFolderUri(workspaceFolder))) {
+    var workspace = workspaceResolver.registeredContext(workspaceFolder);
+    try (var ignored = WorkspaceContextHolder.forUri(workspace.getWorkspaceUri())) {
+      workspace.prepareGlobalMembers(fileType);
       var functions = requested.contains(GlobalMemberCategory.FUNCTION)
         ? search(globalScopeProvider.globalFunctions(fileType), lowerQuery, effectiveLanguage)
         : List.<TypeMemberDto>of();

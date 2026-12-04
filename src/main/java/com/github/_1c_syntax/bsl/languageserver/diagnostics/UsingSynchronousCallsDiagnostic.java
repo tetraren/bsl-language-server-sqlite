@@ -29,7 +29,6 @@ import com.github._1c_syntax.bsl.languageserver.diagnostics.metadata.DiagnosticS
 import com.github._1c_syntax.bsl.languageserver.diagnostics.metadata.DiagnosticSeverity;
 import com.github._1c_syntax.bsl.languageserver.diagnostics.metadata.DiagnosticTag;
 import com.github._1c_syntax.bsl.languageserver.diagnostics.metadata.DiagnosticType;
-import com.github._1c_syntax.bsl.mdclasses.Configuration;
 import com.github._1c_syntax.bsl.mdo.CommonModule;
 import com.github._1c_syntax.bsl.mdo.support.UseMode;
 import com.github._1c_syntax.bsl.parser.BSLParser;
@@ -129,10 +128,10 @@ public class UsingSynchronousCallsDiagnostic extends AbstractVisitorDiagnostic {
 
   @Override
   public ParseTree visitFile(BSLParser.FileContext ctx) {
-    var configuration = documentContext.getServerContext().getConfiguration().getMergedConfiguration();
+    var configuration = documentContext.getServerContext().configurationSettings();
     // если использование синхронных вызовов разрешено (без предупреждения), то
     // ничего не диагностируется
-    if (configuration instanceof Configuration cf && cf.getSynchronousExtensionAndAddInCallUseMode() == UseMode.USE) {
+    if (configuration.getSynchronousExtensionAndAddInCallUseMode() == UseMode.USE) {
       return ctx;
     }
 

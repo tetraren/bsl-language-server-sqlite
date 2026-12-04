@@ -275,7 +275,7 @@ public class BSLLanguageServer implements LanguageServer, ProtocolExtension {
       .map((Map.Entry<URI, ServerContext> entry) -> {
         try (var ctx = WorkspaceContextHolder.forUri(entry.getKey())) {
           return CompletableFuture.runAsync(
-            entry.getValue()::populateContext,
+            () -> WorkspaceContextHolder.run(entry.getKey(), entry.getValue()::populateContext),
             populateContextExecutor
           );
         }

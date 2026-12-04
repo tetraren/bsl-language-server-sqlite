@@ -27,11 +27,9 @@ import com.github._1c_syntax.bsl.languageserver.diagnostics.metadata.DiagnosticS
 import com.github._1c_syntax.bsl.languageserver.diagnostics.metadata.DiagnosticTag;
 import com.github._1c_syntax.bsl.languageserver.diagnostics.metadata.DiagnosticType;
 import com.github._1c_syntax.bsl.mdo.ExternalDataSource;
-import com.github._1c_syntax.bsl.mdo.MD;
 import com.github._1c_syntax.bsl.mdo.children.ExternalDataSourceCube;
 import com.github._1c_syntax.bsl.mdo.children.ExternalDataSourceCubeDimensionTable;
 import com.github._1c_syntax.bsl.parser.SDBLParser;
-import com.github._1c_syntax.bsl.types.ConfigurationSource;
 import com.github._1c_syntax.bsl.types.MDOType;
 import com.github._1c_syntax.bsl.types.MdoReference;
 import org.antlr.v4.runtime.tree.ParseTree;
@@ -54,7 +52,7 @@ public class QueryToMissingMetadataDiagnostic extends AbstractSDBLVisitorDiagnos
 
   @Override
   public ParseTree visitQueryPackage(SDBLParser.QueryPackageContext ctx) {
-    if (documentContext.getServerContext().getConfiguration().getConfigurationSource() == ConfigurationSource.EMPTY) {
+    if (!documentContext.getServerContext().hasMetadataConfiguration()) {
       return ctx;
     }
     return super.visitQueryPackage(ctx);
@@ -92,7 +90,10 @@ public class QueryToMissingMetadataDiagnostic extends AbstractSDBLVisitorDiagnos
   }
 
   private boolean nonMdoExists(String mdoType, String mdoName) {
-    return getMdo(mdoType, mdoName).isEmpty();
+    var server = documentContext.getServerContext();
+    return MDOType.fromValue(mdoType)
+      .map(kind -> !server.containsMetadata(MdoReference.create(kind, mdoName)))
+      .orElse(true);
   }
 
   private boolean nonCubeExists(SDBLParser.ExternalDataSourceTableContext eds) {
@@ -103,19 +104,12 @@ public class QueryToMissingMetadataDiagnostic extends AbstractSDBLVisitorDiagnos
     return getCubeDimTable(eds).isEmpty();
   }
 
-  private Optional<MD> getMdo(String mdoTypeName, String mdoName) {
-    return MDOType.fromValue(mdoTypeName).flatMap(mdoType ->
-      documentContext.getServerContext().getConfiguration().findChild(MdoReference.create(mdoType, mdoName)));
-  }
-
   /**
    * Returns the external data source with the given name, case-insensitive.
    */
   private Optional<ExternalDataSource> getExternalDataSource(String name) {
-    return documentContext.getServerContext().getConfiguration().getExternalDataSources()
-      .stream()
-      .filter(mdo -> name.equalsIgnoreCase(mdo.getName()))
-      .findFirst();
+    return documentContext.getServerContext().findMetadata(MdoReference.create(MDOType.EXTERNAL_DATA_SOURCE, name))
+      .filter(ExternalDataSource.class::isInstance).map(ExternalDataSource.class::cast);
   }
 
   private Optional<ExternalDataSourceCube> getCube(SDBLParser.ExternalDataSourceTableContext eds) {

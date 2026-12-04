@@ -178,7 +178,7 @@ public class PlatformMemberHoverBuilder {
     // Для платформенных членов (sourceSymbol==null) — берём bilingual-описание
     // напрямую (учитывает en-локаль). Для source-defined — getSymbolDescription
     // приоритетно (BSL-doc-comment).
-    if (descriptor.sourceSymbol() != null && !symDesc.getPurposeDescription().isBlank()) {
+    if (descriptor.hasSourceSymbol() && !symDesc.getPurposeDescription().isBlank()) {
       sb.append("\n\n").append(symDesc.getPurposeDescription());
     } else {
       var desc = descriptor.displayDescription(lang);

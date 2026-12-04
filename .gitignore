@@ -52,8 +52,13 @@ fabric.properties
 .gradle/
 *.zip
 *.ps1
+!/qa/**/*.ps1
 target/
 build/
+/dist/bsllsmod.jar
+/dist/bsllsmod-*.jar
+/dist/bslls-sqlite.jar
+/dist/bslls-sqlite-*.jar
 bin/
 
 # Scala compiler user settings

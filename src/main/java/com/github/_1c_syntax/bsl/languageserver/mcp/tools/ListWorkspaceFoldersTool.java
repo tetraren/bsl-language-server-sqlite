@@ -22,10 +22,12 @@
 package com.github._1c_syntax.bsl.languageserver.mcp.tools;
 
 import com.github._1c_syntax.bsl.languageserver.context.ServerContextProvider;
+import com.github._1c_syntax.bsl.languageserver.mcp.HubWorkspaceService;
 import com.github._1c_syntax.bsl.languageserver.mcp.McpWorkspaceFolders;
 import com.github._1c_syntax.bsl.languageserver.mcp.dto.WorkspaceFolderDto;
 import lombok.RequiredArgsConstructor;
 import org.springframework.ai.mcp.annotation.McpTool;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
@@ -48,6 +50,7 @@ import java.util.Map;
 public class ListWorkspaceFoldersTool {
 
   private final ServerContextProvider serverContextProvider;
+  private final ObjectProvider<HubWorkspaceService> managedWorkspaces;
 
   /**
    * Список рабочих папок.
@@ -80,6 +83,12 @@ public class ListWorkspaceFoldersTool {
       idempotentHint = true,
       openWorldHint = false))
   public Result listWorkspaceFolders() {
+    var managed = managedWorkspaces.getIfAvailable();
+    if (managed != null) {
+      var ready = managed.visibleFolders();
+      var hint = ready.isEmpty() ? "No synchronized workspace is ready." : "Use the URI of a synchronized workspace.";
+      return new Result(ready, hint);
+    }
     // Снимок: getAllContexts отдаёт живое представление, а список и подсказка обходят его порознь —
     // без копии параллельная регистрация попала бы в один из них и не попала в другой.
     var contexts = Map.copyOf(serverContextProvider.getAllContexts());

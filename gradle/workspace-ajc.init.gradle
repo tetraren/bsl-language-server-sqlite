@@ -1,0 +1,32 @@
+allprojects {
+  afterEvaluate {
+    tasks.withType(JavaCompile).configureEach { t ->
+      if (!(t.name in ["compileJava", "compileTestJava"])) return
+      def weaving = t.extensions.getByName("ajc")
+      weaving.enabled.set(false)
+      def javaHome = System.getenv("JAVA_HOME") ?: System.getProperty("java.home")
+      def isWindows = System.getProperty("os.name").toLowerCase().contains("win")
+      def javacBin = new File(javaHome, isWindows ? "bin/javac.exe" : "bin/javac")
+      def javaBin = new File(javaHome, isWindows ? "bin/java.exe" : "bin/java")
+      if (javacBin.isFile()) {
+        t.options.fork = true
+        t.options.forkOptions.executable = javacBin.path
+      }
+      t.doLast {
+        def alias = { s -> s.toString().replace("C:\\dev\\#vibe", "C:\\dev.vibe") }
+        def out = alias(t.destinationDirectory.get().asFile)
+        def args = ["-inpath", out, "-classpath", alias(t.classpath.asPath), "-d", out,
+                    "-source", "21", "-target", "21"]
+        if (!weaving.options.aspectpath.empty) {
+          args.addAll(["-aspectpath", alias(weaving.options.aspectpath.asPath)])
+        }
+        args.addAll(weaving.options.compilerArgs)
+        def opts = new File(t.temporaryDir, "workspace-ajc.options")
+        opts.setText(args.join(System.lineSeparator()), "UTF-8")
+        def proc = new ProcessBuilder(javaBin.toString(), "-Xmx1300m", "-cp", alias(weaving.classpath.asPath),
+          "org.aspectj.tools.ajc.Main", "-argfile", alias(opts)).inheritIO().start()
+        if (proc.waitFor() != 0) throw new GradleException("AspectJ failed for " + t.path)
+      }
+    }
+  }
+}

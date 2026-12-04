@@ -222,6 +222,10 @@ public class ExpressionAtPosition {
     if (ast == null) {
       return Optional.empty();
     }
+    return findExpressionTree(ast, position);
+  }
+
+  public static Optional<BslExpression> findExpressionTree(BSLParser.FileContext ast, Position position) {
     // Резолвим терминал по позиции один раз, дальше — подъём вверх по каждой из
     // четырёх продукций-кандидатов. Раньше спуск по позиции повторялся для
     // каждой (до четырёх полных обходов AST на один идентификатор).

@@ -171,6 +171,7 @@ public class GlobalScopeProvider {
     if (name == null || name.isBlank()) {
       return Optional.empty();
     }
+    typeRegistry.loadSnapshotType(name, fileType);
     // Индекс — производная от членов GLOBAL_CONTEXT, поэтому его актуальность определяется
     // самими наборами-источниками: getMembers отдаёт тот же экземпляр списка, пока memo живо,
     // и новый — после любой инвалидации (эпоха или пер-типовое поколение). Отдельный счётчик

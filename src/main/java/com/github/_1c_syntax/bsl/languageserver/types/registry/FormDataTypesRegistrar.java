@@ -288,7 +288,17 @@ class FormDataTypesRegistrar {
     if (!extended.isEmpty()) {
       return registerFormData(declaredRef, dataKind, suffixRu + "." + attribute.getName(), extended);
     }
-    return formDataTypes.computeIfAbsent(declaredRef, ref -> registerFormData(ref, dataKind));
+    return formDataTypes.computeIfAbsent(declaredRef,
+      ref -> typeRegistry.withoutFormTypeRecording(() -> registerFormData(ref, dataKind)));
+  }
+
+  void unregisterFormOwned(java.util.Collection<TypeRef> ownedTypes, String suffixRu) {
+    for (var ref : ownedTypes) {
+      rowByCollection.remove(ref);
+      columnsByCollection.remove(ref);
+    }
+    var prefix = suffixRu + ".";
+    formTabularSectionData.keySet().removeIf(key -> key.startsWith(prefix));
   }
 
   /**

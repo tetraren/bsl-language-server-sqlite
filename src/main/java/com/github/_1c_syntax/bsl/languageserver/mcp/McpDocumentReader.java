@@ -22,6 +22,7 @@
 package com.github._1c_syntax.bsl.languageserver.mcp;
 
 import com.github._1c_syntax.bsl.languageserver.context.DocumentContext;
+import com.github._1c_syntax.bsl.languageserver.context.DocumentContentReader;
 import com.github._1c_syntax.bsl.languageserver.context.ServerContext;
 import com.github._1c_syntax.bsl.languageserver.context.ServerContextProvider;
 import com.github._1c_syntax.bsl.languageserver.infrastructure.WorkspaceContextHolder;
@@ -30,8 +31,6 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
 import java.io.File;
-import java.net.URI;
-import java.util.concurrent.locks.ReadWriteLock;
 import java.util.function.Function;
 
 /**
@@ -75,9 +74,8 @@ public class McpDocumentReader {
   /**
    * Прочитать данные, требующие свежего AST (диагностики).
    * <p>
-   * Не открытый в редакторе документ пересобирается из файла, после чтения AST освобождается.
-   * Открытый в редакторе документ читается «живым» (как в LSP) — содержимое буфера может
-   * отличаться от файла на диске.
+   * Открытый документ использует буфер редактора. Восстановленный документ читает и сохраняет
+   * AST подтверждённой редакции при первом обращении. Остальные документы пересобираются из файла.
    *
    * @param path Путь к файлу (абсолютный или относительный).
    * @param action Действие над контекстом документа.
@@ -86,6 +84,25 @@ public class McpDocumentReader {
    */
   public <T> T analyze(String path, Function<DocumentContext, T> action) {
     return access(path, action, true);
+  }
+
+  /** Runs a cache lookup against a closed document under the same lock used by editor updates. */
+  public <T> java.util.Optional<T> cached(String path,
+      Function<DocumentContext, java.util.Optional<T>> lookup) {
+    var uri = Absolute.uri(new File(path));
+    return serverContextProvider.getServerContext(uri).flatMap(server -> {
+      if (server.getReferenceDatabase() == null) {
+        return java.util.Optional.empty();
+      }
+      var lock = server.getDocumentLock(uri).readLock();
+      lock.lock();
+      try (var ignored = WorkspaceContextHolder.forUri(server.getWorkspaceUri())) {
+        var doc = server.getDocumentNoLock(uri);
+        return doc != null && doc.isSnapshotDeferred() ? lookup.apply(doc) : java.util.Optional.empty();
+      } finally {
+        lock.unlock();
+      }
+    });
   }
 
   private <T> T access(String path, Function<DocumentContext, T> action, boolean requireFreshAst) {
@@ -97,66 +114,25 @@ public class McpDocumentReader {
 
     var lock = serverContext.getDocumentLock(uri);
     var existing = serverContext.getDocument(uri);
+    if (existing != null && existing.retainsSnapshotContent()) {
+      return DocumentContentReader.read(serverContext, uri, existing, action);
+    }
 
     // Открытый в редакторе документ — читаем живой буфер; уже проиндексированный документ для
     // read-доступа тоже читаем как есть: дерево символов и индекс ссылок переживают очистку AST.
     // Повторный разбор нужен только для свежих диагностик (requireFreshAst).
-    if (existing != null && (serverContext.isDocumentOpened(existing) || !requireFreshAst)) {
+    if (existing != null) {
       lock.readLock().lock();
       try (var ignored = WorkspaceContextHolder.forUri(serverContext.getWorkspaceUri())) {
-        return action.apply(existing);
+        if (serverContext.isDocumentOpened(existing) || !requireFreshAst && !existing.isSnapshotDeferred()) {
+          return action.apply(existing);
+        }
       } finally {
         lock.readLock().unlock();
       }
     }
 
     // Нужна сборка: новый документ либо инструмент, которому требуется свежий AST.
-    return buildAndAnalyze(serverContext, lock, uri, action);
-  }
-
-  // AST строим и освобождаем под writeLock, но само действие выполняем под readLock: диагностики и
-  // ленивые индексы (например, Autumn) реентрантно читают документы через ServerContext.getDocument
-  // (readLock). Под writeLock того же документа это приводило к дедлоку, когда рабочий поток
-  // диагностики читал сам анализируемый файл. Ветка read-доступа в access даёт ту же гарантию.
-  private static <T> T buildAndAnalyze(ServerContext serverContext, ReadWriteLock lock, URI uri,
-                                       Function<DocumentContext, T> action) {
-    lock.writeLock().lock();
-    var writeHeld = true;
-    try (var ignored = WorkspaceContextHolder.forUri(serverContext.getWorkspaceUri())) {
-      var documentContext = serverContext.addDocument(uri);
-      serverContext.rebuildDocument(documentContext);
-
-      // Понижение блокировки: берём readLock, не отпуская writeLock (без окна), затем
-      // отпускаем writeLock — свежий AST не может быть очищен другим потоком до чтения.
-      lock.readLock().lock();
-      lock.writeLock().unlock();
-      writeHeld = false;
-      try {
-        return action.apply(documentContext);
-      } finally {
-        lock.readLock().unlock();
-        clearDocumentQuietly(serverContext, lock, documentContext);
-      }
-    } finally {
-      // Страховка: writeLock ещё держится, если addDocument/rebuildDocument бросили до понижения.
-      if (writeHeld) {
-        lock.writeLock().unlock();
-      }
-    }
-  }
-
-  // Освобождаем AST, построенный под этот запрос, чтобы память не росла без границ (как в
-  // AnalyzeCommand). Между отпусканием readLock вызывающей стороной и этим захватом writeLock есть
-  // краткое окно, но очистка — best-effort управление памятью (tryClearDocument пропускает открытые
-  // в редакторе документы, live-буферы LSP не затрагиваются, глобальный индекс ссылок переживает
-  // очистку), поэтому гонка безвредна.
-  private static void clearDocumentQuietly(ServerContext serverContext, ReadWriteLock lock,
-                                           DocumentContext documentContext) {
-    lock.writeLock().lock();
-    try {
-      serverContext.tryClearDocument(documentContext);
-    } finally {
-      lock.writeLock().unlock();
-    }
+    return DocumentContentReader.read(serverContext, uri, null, action);
   }
 }

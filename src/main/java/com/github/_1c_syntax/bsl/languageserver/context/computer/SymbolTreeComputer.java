@@ -34,6 +34,7 @@ import com.github._1c_syntax.bsl.languageserver.context.symbol.SymbolTree;
 import com.github._1c_syntax.bsl.languageserver.context.symbol.VariableSymbol;
 import com.github._1c_syntax.bsl.languageserver.context.symbol.variable.VariableKind;
 import com.github._1c_syntax.bsl.languageserver.utils.Ranges;
+import org.eclipse.lsp4j.Range;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -83,13 +84,13 @@ public class SymbolTreeComputer implements Computer<SymbolTree> {
     allOfThem.addAll(regions);
     allOfThem.addAll(variables);
 
-    allOfThem.sort(Comparator.comparingInt(symbol -> symbol.getRange().getStart().getLine()));
+    allOfThem.sort(Comparator.comparingInt(SourceDefinedSymbol::getRangeStartLine));
 
     List<SourceDefinedSymbol> topLevelSymbols = new ArrayList<>();
     SourceDefinedSymbol currentParent = moduleSymbol;
 
     for (SourceDefinedSymbol symbol : allOfThem) {
-      currentParent = placeSymbol(topLevelSymbols, currentParent, symbol);
+      currentParent = placeSymbol(topLevelSymbols, currentParent, symbol, symbol.getRange());
     }
 
     collapseChildrenCollection(moduleSymbol);
@@ -173,10 +174,11 @@ public class SymbolTreeComputer implements Computer<SymbolTree> {
   private static SourceDefinedSymbol placeSymbol(
     List<SourceDefinedSymbol> topLevelSymbols,
     SourceDefinedSymbol currentParent,
-    SourceDefinedSymbol symbol
+    SourceDefinedSymbol symbol,
+    Range range
   ) {
 
-    if (Ranges.containsRange(currentParent.getRange(), symbol.getRange())) {
+    if (Ranges.containsRange(currentParent.getRange(), range)) {
       currentParent.getChildren().add(symbol);
       symbol.setParent(Optional.of(currentParent));
 
@@ -189,7 +191,7 @@ public class SymbolTreeComputer implements Computer<SymbolTree> {
       return symbol;
     }
 
-    return placeSymbol(topLevelSymbols, maybeParent.get(), symbol);
+    return placeSymbol(topLevelSymbols, maybeParent.get(), symbol, range);
   }
 
   private static void collapseChildrenCollection(SourceDefinedSymbol symbol) {

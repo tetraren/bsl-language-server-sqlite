@@ -96,7 +96,7 @@ class TableDataMembers {
    * @return свойства; без {@code ВыделенныеСтроки}, если самого {@code Массив} в реестре нет.
    */
   List<MemberDescriptor> rowIdentifier(TypeRef rowIdRef) {
-    var selectedRowsRef = registerIdentifierArray(rowIdRef);
+    var selectedRowsRef = typeRegistry.withoutFormTypeRecording(() -> registerIdentifierArray(rowIdRef));
     var members = List.of(
       FormPlatformTypes.platformProperty(CURRENT_ROW, rowIdRef, BilingualString.EMPTY),
       FormPlatformTypes.platformProperty(CURRENT_PARENT, rowIdRef, BilingualString.EMPTY));

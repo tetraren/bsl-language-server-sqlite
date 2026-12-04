@@ -41,6 +41,8 @@ import java.util.stream.Stream;
 @Component
 @WorkspaceScope
 public class LocationRepository {
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  private @org.jspecify.annotations.Nullable ReferenceCache cache;
 
   private static final SymbolOccurrence[] EMPTY_OCCURRENCES = new SymbolOccurrence[0];
 
@@ -76,6 +78,10 @@ public class LocationRepository {
    * @return Обращения к символам в порядке начала их диапазонов.
    */
   public Stream<SymbolOccurrence> getSymbolOccurrencesByLocationUri(URI uri) {
+    var disk = cache == null ? null : cache.current();
+    if (disk != null) {
+      return disk.from(uri).stream();
+    }
     return Arrays.stream(locations.getOrDefault(uri, EMPTY_OCCURRENCES));
   }
 
@@ -90,6 +96,10 @@ public class LocationRepository {
    * @return вхождение в позиции либо empty.
    */
   public Optional<SymbolOccurrence> findByPosition(URI uri, Position position) {
+    var disk = cache == null ? null : cache.current();
+    if (disk != null) {
+      return disk.at(uri, position);
+    }
     var sorted = locations.getOrDefault(uri, EMPTY_OCCURRENCES);
     var index = lastStartingAtOrBefore(sorted, position);
     if (index >= 0 && matches(sorted[index], position)) {

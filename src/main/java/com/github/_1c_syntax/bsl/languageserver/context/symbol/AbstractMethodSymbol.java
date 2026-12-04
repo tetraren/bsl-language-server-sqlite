@@ -188,6 +188,11 @@ public abstract class AbstractMethodSymbol implements MethodSymbol {
   }
 
   @Override
+  public int getRangeStartLine() {
+    return startLine;
+  }
+
+  @Override
   public boolean containsPosition(Position position) {
     return Ranges.containsPosition(startLine, startCharacter, endLine, endCharacter, position);
   }

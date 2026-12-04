@@ -143,11 +143,11 @@ final class QueryTablePlaceholders {
    *   не найден либо субконто у счетов нет.
    */
   private static List<String> extDimensionNumbers(QueryTableRequest request) {
-    var configuration = request.configuration();
-    if (configuration == null || !(request.mdo() instanceof AccountingRegister register)) {
+    var workspace = request.workspace();
+    if (workspace == null || !(request.mdo() instanceof AccountingRegister register)) {
       return List.of();
     }
-    var count = configuration.findChild(register.getChartOfAccounts())
+    var count = workspace.findMetadata(register.getChartOfAccounts())
       .filter(ChartOfAccounts.class::isInstance)
       .map(ChartOfAccounts.class::cast)
       .map(ChartOfAccounts::getMaxExtDimensionCount)

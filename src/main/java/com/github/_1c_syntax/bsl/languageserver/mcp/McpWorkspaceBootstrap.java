@@ -21,9 +21,14 @@
  */
 package com.github._1c_syntax.bsl.languageserver.mcp;
 
+import com.github._1c_syntax.bsl.languageserver.utils.WorkspaceInput;
+
 import com.github._1c_syntax.bsl.languageserver.configuration.LanguageServerConfiguration;
+import com.github._1c_syntax.bsl.languageserver.context.IndexBuildProgress;
+import com.github._1c_syntax.bsl.languageserver.context.ServerContext;
 import com.github._1c_syntax.bsl.languageserver.context.ServerContextProvider;
 import com.github._1c_syntax.bsl.languageserver.infrastructure.WorkspaceContextHolder;
+import com.github._1c_syntax.bsl.languageserver.references.model.ManagedSnapshotDelta;
 import com.github._1c_syntax.bsl.languageserver.utils.BSLFiles;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -32,6 +37,7 @@ import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Component;
 
 import java.io.File;
+import java.io.IOException;
 import java.net.URI;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -244,20 +250,74 @@ public class McpWorkspaceBootstrap {
     serverContext.awaitPreparation();
 
     try (var ignored = WorkspaceContextHolder.forUri(workspaceUri)) {
-      configuration.update(new File(""));
-
-      var files = new ArrayList<>(BSLFiles.listBslFiles(srcDir, configuration.getExcludePaths()));
-      serverContext.populateContext(files);
-      LOGGER.info("Indexed {} files in workspace `{}`", files.size(), srcDir);
+      int indexed = populate(srcDir, serverContext);
       if (addedHere) {
         createdHere.add(workspaceUri);
       }
-      return files.size();
+      return indexed;
     } catch (RuntimeException e) {
       if (addedHere) {
         rollbackQuietly(workspaceUri);
       }
       throw e;
+    }
+  }
+
+  private int populate(Path srcDir, ServerContext serverContext) {
+    configuration.update(new File(""));
+    var cached = serverContext.populatePersistent(srcDir);
+    if (cached.isPresent()) {
+      return cached.getAsInt();
+    }
+    var files = new ArrayList<>(BSLFiles.listBslFiles(srcDir, configuration.getExcludePaths()));
+    serverContext.populateContext(files);
+    LOGGER.info("Indexed {} files in workspace `{}`", files.size(), srcDir);
+    return files.size();
+  }
+
+  ServerContext indexManaged(Path root, URI uri, String name, Path cache, HubWorkspaceService.Prepare request,
+                             @Nullable IndexBuildProgress progress, @Nullable Path previousVerified)
+    throws IOException {
+    var context = addManagedContext(uri, name, cache, request, progress);
+    try (var ignored = WorkspaceContextHolder.forUri(uri)) {
+      var delta = request.delta();
+      if (delta != null && context.populateManagedDelta(root, delta)) {
+        return context;
+      }
+    }
+    if (context.getReferenceDatabase() != null || request.delta() != null) {
+      // A rejected draft may contain copied declarations or restored catalog state.
+      // Recreate the workspace scope before opening the normal full build.
+      removeManaged(uri);
+      context = addManagedContext(uri, name, cache, request, progress);
+    }
+    try (var ignored = WorkspaceContextHolder.forUri(uri)) {
+      context.populatePersistent(root, previousVerified, request.trustExisting(), request.expectedSnapshot());
+      return context;
+    } finally {
+      context.setBuildProgress(null);
+    }
+  }
+
+  private ServerContext addManagedContext(URI uri, String name, Path cache, HubWorkspaceService.Prepare request,
+                                          @Nullable IndexBuildProgress progress) {
+    var context = serverContextProvider.addWorkspace(uri, name);
+    context.setBuildProgress(progress);
+    try (var ignored = WorkspaceContextHolder.forUri(uri)) {
+      context.configureManagedSnapshot(cache, request.publishedVersion(), request.sealedTree());
+      if (WorkspaceInput.forWorkspace(Path.of(uri)) == null) {
+        configuration.update(new File(""));
+      }
+    }
+    return context;
+  }
+
+  void removeManaged(URI uri) {
+    if (serverContextProvider.getAllContexts().containsKey(uri)) {
+      serverContextProvider.removeWorkspace(new WorkspaceFolder(uri.toString(), uri.toString()));
+    }
+    if (serverContextProvider.getAllContexts().containsKey(uri)) {
+      throw new IllegalStateException("Workspace remains registered");
     }
   }
 
@@ -274,20 +334,14 @@ public class McpWorkspaceBootstrap {
    *
    * @param workspaceUri URI ранее добавленной рабочей папки — в том виде, в котором она лежит
    *   в {@link ServerContextProvider}.
-   * @throws IllegalStateException Если папка осталась в контексте: {@code removeWorkspace} ищет
-   *   запись, повторно приводя URI к каноническому виду, а для каталога, которого уже нет на диске,
-   *   такое приведение даёт другой URI и запись не находится. Владение в этом случае сохраняется,
-   *   чтобы повторная попытка не выглядела обращением к чужой папке.
+   * @throws IllegalStateException Если провайдер не освободил зарегистрированную папку.
    */
   public synchronized void remove(URI workspaceUri) {
     var uri = workspaceUri.toString();
     serverContextProvider.removeWorkspace(new WorkspaceFolder(uri, uri));
 
     if (serverContextProvider.getAllContexts().containsKey(workspaceUri)) {
-      throw new IllegalStateException("Workspace folder `" + workspaceUri
-        + "` stays registered: the server could not address it for removal, most likely because its"
-        + " directory no longer exists on disk. The built index is still served; re-create the"
-        + " directory to be able to unregister the folder.");
+      throw new IllegalStateException("Workspace folder `" + workspaceUri + "` stays registered after removal.");
     }
 
     createdHere.remove(workspaceUri);

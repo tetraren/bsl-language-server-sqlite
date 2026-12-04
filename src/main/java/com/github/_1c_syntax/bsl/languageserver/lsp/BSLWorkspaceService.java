@@ -52,6 +52,7 @@ import org.springframework.core.task.AsyncTaskExecutor;
 import org.springframework.stereotype.Component;
 
 import java.io.File;
+import java.io.IOException;
 import java.net.URI;
 import java.nio.file.FileSystemNotFoundException;
 import java.nio.file.Files;
@@ -59,6 +60,7 @@ import java.nio.file.Paths;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
+import java.util.function.BiConsumer;
 
 /**
  * Сервис обработки запросов, связанных с рабочей областью.
@@ -75,6 +77,7 @@ public class BSLWorkspaceService implements WorkspaceService {
   private final CommandProvider commandProvider;
   private final SymbolProvider symbolProvider;
   private final ServerContextProvider serverContextProvider;
+  private final AnalyzeProjectOnStart analyzeProjectOnStart;
   @Qualifier("workspaceServiceExecutor")
   private final AsyncTaskExecutor executor;
   @Qualifier("populateContextExecutor")
@@ -84,7 +87,15 @@ public class BSLWorkspaceService implements WorkspaceService {
   public CompletableFuture<Either<List<? extends SymbolInformation>,List<? extends WorkspaceSymbol>>> symbol(WorkspaceSymbolParams params) {
     return CompletableFutures.computeAsync(
       executor,
-      cancelChecker -> Either.forRight(symbolProvider.getSymbols(params, cancelChecker))
+      cancelChecker -> {
+        serverContextProvider.getAllContexts().forEach((uri, context) -> {
+          if (context.isPersistentCacheEnabled()) {
+            cancelChecker.checkCanceled();
+            WorkspaceContextHolder.run(uri, context::preparePersistentEditor);
+          }
+        });
+        return Either.forRight(symbolProvider.getSymbols(params, cancelChecker));
+      }
     );
   }
 
@@ -99,11 +110,11 @@ public class BSLWorkspaceService implements WorkspaceService {
       () -> {
         for (var fileEvent : params.getChanges()) {
           var uri = Absolute.uri(fileEvent.getUri());
-          runInWorkspaceContext(uri, () -> {
+          runInWorkspaceContext(uri, (context, path) -> {
             switch (fileEvent.getType()) {
-              case Deleted -> handleDeletedFileEvent(uri);
-              case Created -> handleCreatedFileEvent(uri);
-              case Changed -> handleChangedFileEvent(uri);
+              case Deleted -> handleDeletedFileEvent(context, path);
+              case Created -> handleCreatedFileEvent(context, path);
+              case Changed -> handleChangedFileEvent(context, path);
             }
           });
         }
@@ -128,7 +139,7 @@ public class BSLWorkspaceService implements WorkspaceService {
       () -> {
         for (var file : params.getFiles()) {
           var uri = Absolute.uri(file.getUri());
-          runInWorkspaceContext(uri, () -> handleCreatedFileEvent(uri));
+          runInWorkspaceContext(uri, this::handleCreatedFileEvent);
         }
       },
       executor
@@ -151,7 +162,7 @@ public class BSLWorkspaceService implements WorkspaceService {
       () -> {
         for (var file : params.getFiles()) {
           var uri = Absolute.uri(file.getUri());
-          runInWorkspaceContext(uri, () -> handleDeletedFileEvent(uri));
+          runInWorkspaceContext(uri, this::handleDeletedFileEvent);
         }
       },
       executor
@@ -175,8 +186,8 @@ public class BSLWorkspaceService implements WorkspaceService {
         for (var file : params.getFiles()) {
           var oldUri = Absolute.uri(file.getOldUri());
           var newUri = Absolute.uri(file.getNewUri());
-          runInWorkspaceContext(oldUri, () -> handleDeletedFileEvent(oldUri));
-          runInWorkspaceContext(newUri, () -> handleCreatedFileEvent(newUri));
+          runInWorkspaceContext(oldUri, this::handleDeletedFileEvent);
+          runInWorkspaceContext(newUri, this::handleCreatedFileEvent);
         }
       },
       executor
@@ -194,18 +205,44 @@ public class BSLWorkspaceService implements WorkspaceService {
    * @param uri    URI файла или каталога
    * @param action действие, выполняемое в установленном workspace-контексте
    */
-  private void runInWorkspaceContext(URI uri, Runnable action) {
-    serverContextProvider.getServerContext(uri).ifPresentOrElse(
+  private void runInWorkspaceContext(URI uri, BiConsumer<ServerContext, URI> action) {
+    var owner = serverContextProvider.getServerContext(uri);
+    var eventUri = owner.isPresent() ? uri : resolveMissingPath(uri);
+    owner.or(() -> serverContextProvider.getServerContext(eventUri)).ifPresentOrElse(
       context -> {
         var workspaceUri = context.getWorkspaceUri();
         if (workspaceUri == null) {
           LOGGER.warn("No workspace URI for context, skipping file event: {}", uri);
           return;
         }
-        WorkspaceContextHolder.run(workspaceUri, action);
+        WorkspaceContextHolder.run(workspaceUri, () -> {
+          context.preparePersistentEditor();
+          action.accept(context, eventUri);
+        });
       },
       () -> LOGGER.debug("No workspace found for file event, skipping: {}", uri)
     );
+  }
+
+  /** Canonicalization of a deleted path can stop before following a junction on Windows. */
+  private static URI resolveMissingPath(URI uri) {
+    var file = toFile(uri);
+    if (file == null) {
+      return uri;
+    }
+    var path = file.toPath();
+    var ancestor = path.getParent();
+    while (ancestor != null && Files.notExists(ancestor)) {
+      ancestor = ancestor.getParent();
+    }
+    if (ancestor != null) {
+      try {
+        return Absolute.uri(ancestor.toRealPath().resolve(ancestor.relativize(path)).toUri());
+      } catch (IOException failure) {
+        LOGGER.debug("Cannot resolve parent of file event {}", uri, failure);
+      }
+    }
+    return uri;
   }
 
   @Override
@@ -254,8 +291,7 @@ public class BSLWorkspaceService implements WorkspaceService {
    *
    * @param uri URI удаленного файла или каталога
    */
-  private void handleDeletedFileEvent(URI uri) {
-    var context = getContextForDocument(uri);
+  private void handleDeletedFileEvent(ServerContext context, URI uri) {
     var documentContext = context.getDocument(uri);
     if (documentContext == null) {
       handleDeletedFolderEvent(context, uri);
@@ -269,18 +305,24 @@ public class BSLWorkspaceService implements WorkspaceService {
    * Обрабатывает событие удаления каталога из файловой системы.
    * <p>
    * Удаляет из контекста сервера все документы, расположенные внутри каталога.
-   * Принадлежность каталогу определяется по префиксу URI с границей {@code /},
+   * Принадлежность каталогу определяется по компонентам пути,
    * чтобы не зацепить каталог-«тёзку» с общим строковым префиксом.
    *
    * @param context   контекст сервера
    * @param folderUri URI удаленного каталога
    */
   private void handleDeletedFolderEvent(ServerContext context, URI folderUri) {
-    var folderUriString = folderUri.toString();
-    var prefix = folderUriString.endsWith("/") ? folderUriString : folderUriString + "/";
+    var folder = toFile(folderUri);
+    if (folder == null) {
+      return;
+    }
+    var folderPath = folder.toPath();
 
-    var deletedUris = context.getDocuments().keySet().stream()
-      .filter(documentUri -> documentUri.toString().startsWith(prefix))
+    var deletedUris = context.getDocumentUris().stream()
+      .filter(uri -> {
+        var file = toFile(uri);
+        return file != null && file.toPath().startsWith(folderPath);
+      })
       .toList();
 
     for (var documentUri : deletedUris) {
@@ -303,11 +345,13 @@ public class BSLWorkspaceService implements WorkspaceService {
    * @param uri             URI документа
    * @param documentContext контекст документа
    */
-  private static void removeDocument(ServerContext context, URI uri, DocumentContext documentContext) {
+  private void removeDocument(ServerContext context, URI uri, DocumentContext documentContext) {
     if (context.isDocumentOpened(documentContext)) {
       return;
     }
+    var previous = analyzeProjectOnStart.beforeFileChange(context, uri);
     context.removeDocument(uri);
+    analyzeProjectOnStart.afterFileChange(context, uri, previous);
   }
 
   /**
@@ -338,11 +382,17 @@ public class BSLWorkspaceService implements WorkspaceService {
    * @param uri             URI документа
    * @param documentContext контекст документа
    */
-  private static void rebuildOrRemove(ServerContext context, URI uri, DocumentContext documentContext) {
-    rebuildAndClearUnderLock(context, documentContext);
-    if (isGone(toFile(uri))) {
-      removeDocument(context, uri, documentContext);
+  private void rebuildOrRemove(ServerContext context, URI uri, DocumentContext documentContext) {
+    if (documentContext.isUnchangedSnapshotFile()) {
+      return;
     }
+    context.prepareDocumentServices(uri);
+    var previous = analyzeProjectOnStart.beforeFileChange(context, uri);
+    rebuildAndClearUnderLock(context, documentContext);
+    if (isGone(toFile(uri)) && !context.isDocumentOpened(documentContext)) {
+      context.removeDocument(uri);
+    }
+    analyzeProjectOnStart.afterFileChange(context, uri, previous);
   }
 
   /**
@@ -368,9 +418,7 @@ public class BSLWorkspaceService implements WorkspaceService {
    *
    * @param uri URI созданного файла
    */
-  private void handleCreatedFileEvent(URI uri) {
-    var context = getContextForDocument(uri);
-
+  private void handleCreatedFileEvent(ServerContext context, URI uri) {
     var file = toFile(uri);
     if (file != null && file.isDirectory()) {
       handleCreatedFolderEvent(context, file);
@@ -378,14 +426,17 @@ public class BSLWorkspaceService implements WorkspaceService {
     }
     if (isGone(file)) {
       // Файл успели удалить, пока событие ждало очереди: для контекста это удаление.
-      handleDeletedFileEvent(uri);
+      handleDeletedFileEvent(context, uri);
       return;
     }
 
     if (isExcludedPath(context, uri)) {
       return;
     }
-    var documentContext = context.addDocument(uri);
+    var documentContext = context.getDocument(uri);
+    if (documentContext == null) {
+      documentContext = context.addDocument(uri);
+    }
 
     var isDocumentOpened = context.isDocumentOpened(documentContext);
     if (!isDocumentOpened) {
@@ -411,7 +462,10 @@ public class BSLWorkspaceService implements WorkspaceService {
 
     for (var file : files) {
       var fileUri = Absolute.uri(file.toURI());
-      var documentContext = context.addDocument(fileUri);
+      var documentContext = context.getDocument(fileUri);
+      if (documentContext == null) {
+        documentContext = context.addDocument(fileUri);
+      }
 
       var isDocumentOpened = context.isDocumentOpened(documentContext);
       if (!isDocumentOpened) {
@@ -460,14 +514,13 @@ public class BSLWorkspaceService implements WorkspaceService {
    *
    * @param uri URI измененного файла
    */
-  private void handleChangedFileEvent(URI uri) {
+  private void handleChangedFileEvent(ServerContext context, URI uri) {
     if (isGone(toFile(uri))) {
       // Файл успели удалить, пока событие ждало очереди: для контекста это удаление.
-      handleDeletedFileEvent(uri);
+      handleDeletedFileEvent(context, uri);
       return;
     }
 
-    var context = getContextForDocument(uri);
     var documentContext = context.getDocument(uri);
     if (documentContext == null) {
       if (isExcludedPath(context, uri)) {
@@ -480,17 +533,6 @@ public class BSLWorkspaceService implements WorkspaceService {
     if (!isDocumentOpened) {
       rebuildOrRemove(context, uri, documentContext);
     }
-  }
-
-  /**
-   * Получить контекст сервера для документа.
-   *
-   * @param uri URI документа
-   * @return контекст сервера
-   */
-  private ServerContext getContextForDocument(URI uri) {
-    return serverContextProvider.getServerContext(uri)
-      .orElseThrow(() -> new IllegalStateException("No workspace found for document: " + uri));
   }
 
   /** Проверяет, входит ли путь по uri в excludePaths конфигурации workspace {@code context}. */

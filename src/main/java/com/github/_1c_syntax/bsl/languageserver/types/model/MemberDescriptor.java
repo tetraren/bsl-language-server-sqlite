@@ -22,9 +22,14 @@
 package com.github._1c_syntax.bsl.languageserver.types.model;
 
 import com.github._1c_syntax.bsl.languageserver.configuration.Language;
+import com.github._1c_syntax.bsl.languageserver.context.DocumentContext;
 import com.github._1c_syntax.bsl.languageserver.context.symbol.Describable;
+import com.github._1c_syntax.bsl.languageserver.context.symbol.MethodSymbol;
+import com.github._1c_syntax.bsl.languageserver.context.symbol.SourceDefinedSymbol;
 import com.github._1c_syntax.bsl.languageserver.context.symbol.Symbol;
 import com.github._1c_syntax.bsl.languageserver.context.symbol.SymbolDescription;
+import com.github._1c_syntax.bsl.languageserver.context.symbol.VariableSymbol;
+import org.eclipse.lsp4j.SymbolKind;
 import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
@@ -169,7 +174,50 @@ public record MemberDescriptor(
   }
 
   public Optional<Symbol> getSourceSymbol() {
-    return Optional.ofNullable(sourceSymbol);
+    return Optional.ofNullable(sourceSymbol());
+  }
+
+  public @Nullable Symbol sourceSymbol() {
+    return sourceSymbol instanceof MemberSourceLocation location ? location.resolve() : sourceSymbol;
+  }
+
+  public boolean hasSourceSymbol() {
+    return sourceSymbol != null;
+  }
+
+  public boolean hasSourceMethod() {
+    return sourceSymbol instanceof MethodSymbol
+      || sourceSymbol instanceof MemberSourceLocation location && location.method();
+  }
+
+  public boolean isSourceDefined() {
+    return sourceSymbol instanceof SourceDefinedSymbol || sourceSymbol instanceof MemberSourceLocation;
+  }
+
+  public @Nullable SymbolKind sourceSymbolKind() {
+    return sourceSymbol == null ? null : sourceSymbol.getSymbolKind();
+  }
+
+  /** Source descriptions remain available after releasing the syntax and symbol tree. */
+  private SymbolDescription getSourceDescription() {
+    if (sourceSymbol instanceof MemberSourceLocation location) {
+      return location.description();
+    }
+    return sourceSymbol instanceof Describable describable ? describable.getSymbolDescription() : SymbolDescription.EMPTY;
+  }
+
+  public MemberDescriptor compactSource() {
+    if (!(sourceSymbol instanceof MethodSymbol || sourceSymbol instanceof VariableSymbol)) {
+      return this;
+    }
+    var symbol = (SourceDefinedSymbol) sourceSymbol;
+    var revision = symbol.getOwner().memberSourceRevision();
+    return revision == null ? this : withSourceSymbol(sourceLocation(symbol, revision));
+  }
+
+  /** An indexed declaration that can outlive its symbol tree. */
+  public static Symbol sourceLocation(SourceDefinedSymbol symbol, DocumentContext.SourceRevision revision) {
+    return new MemberSourceLocation(symbol, revision);
   }
 
   /**
@@ -182,13 +230,8 @@ public record MemberDescriptor(
    * @return унифицированное описание или {@link SymbolDescription#EMPTY}.
    */
   public SymbolDescription getSymbolDescription() {
-    if (sourceSymbol instanceof Describable describable) {
-      var fromSource = describable.getSymbolDescription();
-      if (!fromSource.isEmpty()) {
-        return fromSource;
-      }
-    }
-    return SymbolDescription.of(description());
+    var fromSource = getSourceDescription();
+    return fromSource.isEmpty() ? SymbolDescription.of(description()) : fromSource;
   }
 
   /** Копия дескриптора с прикреплённым символом-источником. */

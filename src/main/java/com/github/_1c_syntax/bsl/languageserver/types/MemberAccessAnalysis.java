@@ -189,7 +189,7 @@ final class MemberAccessAnalysis {
 
   private static boolean isPlatformTarget(TypedMember member, MemberKind expected) {
     return member.descriptor().kind() == expected && !TypeRef.ANY.equals(member.owner())
-      && !(member.descriptor().getSourceSymbol().orElse(null) instanceof MethodSymbol);
+      && !member.descriptor().hasSourceMethod();
   }
 
   private void checkPlatformOwner(MemberAccessSite access, @Nullable TypeRef owner, List<TypedMember> candidates,

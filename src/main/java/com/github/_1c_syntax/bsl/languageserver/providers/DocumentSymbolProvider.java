@@ -65,6 +65,13 @@ public final class DocumentSymbolProvider {
    * @return Список символов верхнего уровня документа
    */
   public List<DocumentSymbol> getDocumentSymbols(DocumentContext documentContext) {
+    var database = documentContext.getServerContext().getReferenceDatabase();
+    if (database != null && documentContext.isSnapshotDeferred()) {
+      var cached = database.outline(documentContext.getUri());
+      if (cached.isPresent()) {
+        return cached.get();
+      }
+    }
     return documentContext.getSymbolTree().getChildren().stream()
       .filter(DocumentSymbolProvider::isSupported)
       .map(DocumentSymbolProvider::toDocumentSymbol)
@@ -94,7 +101,8 @@ public final class DocumentSymbolProvider {
     return documentSymbol;
   }
 
-  private static String buildMethodDetail(MethodSymbol methodSymbol) {
+  /** Формирует отображаемый список параметров метода. */
+  public static String buildMethodDetail(MethodSymbol methodSymbol) {
     return methodSymbol.getParameters().stream()
       .map(DocumentSymbolProvider::parameterSignature)
       .collect(Collectors.joining(", ", "(", ")"));

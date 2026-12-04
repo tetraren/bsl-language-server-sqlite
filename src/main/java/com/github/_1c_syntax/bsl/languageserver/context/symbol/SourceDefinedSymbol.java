@@ -48,6 +48,13 @@ public interface SourceDefinedSymbol extends Symbol {
   Range getRange();
 
   /**
+   * @return Строка начала диапазона символа.
+   */
+  default int getRangeStartLine() {
+    return getRange().getStart().getLine();
+  }
+
+  /**
    * Накрывает ли диапазон символа позицию — ответ как у
    * {@code Ranges.containsPosition(getRange(), position)}. Символы, которые хранят диапазон
    * числами, отвечают без создания диапазона.

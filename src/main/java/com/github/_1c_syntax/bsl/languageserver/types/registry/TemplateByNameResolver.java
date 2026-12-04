@@ -22,11 +22,11 @@
 package com.github._1c_syntax.bsl.languageserver.types.registry;
 
 import com.github._1c_syntax.bsl.languageserver.context.DocumentContext;
+import com.github._1c_syntax.bsl.languageserver.context.MdoRefBuilder;
 import com.github._1c_syntax.bsl.languageserver.infrastructure.WorkspaceScope;
 import com.github._1c_syntax.bsl.languageserver.types.model.TypeRef;
 import com.github._1c_syntax.bsl.mdo.Template;
 import com.github._1c_syntax.bsl.mdo.support.TemplateType;
-import com.github._1c_syntax.bsl.types.MdoReference;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
@@ -77,8 +77,8 @@ public class TemplateByNameResolver {
     if (templateName.isBlank()) {
       return Optional.empty();
     }
-    return MdoReference.find(templateName)
-      .flatMap(ref -> documentContext.getServerContext().getConfiguration().findChild(ref))
+    return MdoRefBuilder.parseMetadataReference(templateName)
+      .flatMap(documentContext.getServerContext()::findMetadata)
       .filter(Template.class::isInstance)
       .map(md -> ((Template) md).getTemplateType())
       .filter(VALUE_NAMED_BY_KIND::contains)

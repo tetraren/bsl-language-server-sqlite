@@ -41,6 +41,8 @@ import java.util.concurrent.ConcurrentHashMap;
 @Component
 @WorkspaceScope
 public class SymbolOccurrenceRepository {
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  private @org.jspecify.annotations.Nullable ReferenceCache cache;
 
   private static final SymbolOccurrence[] EMPTY = new SymbolOccurrence[0];
 
@@ -96,6 +98,10 @@ public class SymbolOccurrenceRepository {
    *   представление без копирования.
    */
   public Collection<SymbolOccurrence> getAllBySymbol(Symbol symbol) {
+    var disk = cache == null ? null : cache.current();
+    if (disk != null) {
+      return disk.to(symbol);
+    }
     var current = occurrencesToSymbols.get(symbol);
     if (current == null) {
       return List.of();

@@ -22,13 +22,19 @@
 package com.github._1c_syntax.bsl.languageserver.types.oscript;
 
 import com.github._1c_syntax.bsl.languageserver.context.AbstractServerContextAwareTest;
+import com.github._1c_syntax.bsl.languageserver.context.ServerContext;
 import com.github._1c_syntax.bsl.languageserver.util.CleanupContextBeforeClassAndAfterClass;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /**
  * Регрессы для рекурсивного сбора implicit-записей внутри каталога-библиотеки,
@@ -41,6 +47,20 @@ class OScriptLibraryIndexImplicitDiscoveryTest extends AbstractServerContextAwar
 
   @Autowired
   private OScriptLibraryIndex index;
+
+  @Test
+  void stillFindsExternalLibrariesWhenSourceWalkRuledOutTheWorkspace(@TempDir Path root) throws Exception {
+    var workspace = Files.createDirectory(root.resolve("workspace"));
+    var external = Files.createDirectory(root.resolve("external"));
+    var manifest = Files.writeString(external.resolve("lib.config"), "<package-def/>");
+    var roots = mock(OScriptLibraryRootResolver.class);
+    var server = mock(ServerContext.class);
+    when(roots.getRoots(server)).thenReturn(List.of(workspace, external));
+
+    var result = new OScriptLibraryScanner(roots, new ConventionalLibraryDiscovery()).scan(server, workspace);
+
+    assertThat(result.libConfigs()).containsExactly(manifest);
+  }
 
   @Test
   void manifestEntriesAreExplicit() {

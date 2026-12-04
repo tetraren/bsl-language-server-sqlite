@@ -93,10 +93,19 @@ public class CallHierarchyTool {
     @McpToolParam(required = true, description = McpToolParams.CHARACTER)
     int character
   ) {
+    var position = new Position(line, character);
+    var cached = documentReader.cached(file, document -> callHierarchyProvider.cachedCallHierarchy(document, position));
+    if (cached.isPresent()) {
+      var result = cached.get();
+      var target = result.target();
+      return new Result(target == null ? null : CallHierarchyItemDto.from(target),
+        result.incoming().stream().map(CallDto::incoming).toList(),
+        result.outgoing().stream().map(CallDto::outgoing).toList());
+    }
     return documentReader.read(file, documentContext -> {
       var prepareParams = new CallHierarchyPrepareParams();
       prepareParams.setTextDocument(new TextDocumentIdentifier(documentContext.getUri().toString()));
-      prepareParams.setPosition(new Position(line, character));
+      prepareParams.setPosition(position);
 
       var items = callHierarchyProvider.prepareCallHierarchy(documentContext, prepareParams);
       if (items.isEmpty()) {

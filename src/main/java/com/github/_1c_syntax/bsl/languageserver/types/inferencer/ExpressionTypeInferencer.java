@@ -413,7 +413,38 @@ public class ExpressionTypeInferencer {
   // Literals & identifiers
   // ---------------------------------------------------------------------------
 
-  private TypeSet inferLiteral(BslExpression node) {
+  /** Only body results independent of other methods, registries and analysis order enter the snapshot. */
+  public Map<String, TypeSet> snapshotReturnTypes(DocumentContext document) {
+    var result = new java.util.HashMap<String, TypeSet>();
+    for (var method : document.getSymbolTree().getMethods()) {
+      if (!method.isFunction() || !method.isExport()) {
+        continue;
+      }
+      boolean[] literalOnly = {true};
+      var types = returnTypeFromBodyInference.of(method, expression -> {
+        if (expression.getNodeType() != ExpressionNodeType.LITERAL) {
+          literalOnly[0] = false;
+          return TypeSet.EMPTY;
+        }
+        return inferLiteral(expression);
+      });
+      if (literalOnly[0] && !types.isEmpty()) {
+        result.put(method.getName().toLowerCase(java.util.Locale.ROOT), types);
+      }
+    }
+    return result;
+  }
+
+  public static List<TypeRef> literalTypeRefs() {
+    return List.of(NUMBER, STRING, BOOLEAN, DATE, UNDEFINED, NULL);
+  }
+
+  public static Optional<TypeSet> literalType(BslExpression expression) {
+    return expression.getNodeType() == ExpressionNodeType.LITERAL
+      ? Optional.of(inferLiteral(expression)) : Optional.empty();
+  }
+
+  private static TypeSet inferLiteral(BslExpression node) {
     var ast = node.getRepresentingAst();
     if (ast instanceof BSLParser.ConstValueContext constValue) {
       return literalTypeOf(constValue);
@@ -424,7 +455,7 @@ public class ExpressionTypeInferencer {
     return TypeSet.EMPTY;
   }
 
-  private TypeSet literalTypeOf(BSLParser.ConstValueContext ctx) {
+  private static TypeSet literalTypeOf(BSLParser.ConstValueContext ctx) {
     if (ctx.string() != null) return TypeSet.of(STRING);
     if (ctx.numeric() != null) return TypeSet.of(NUMBER);
     if (ctx.TRUE() != null || ctx.FALSE() != null) return TypeSet.of(BOOLEAN);
@@ -434,7 +465,7 @@ public class ExpressionTypeInferencer {
     return TypeSet.EMPTY;
   }
 
-  private TypeSet literalTypeOf(TerminalNode terminal) {
+  private static TypeSet literalTypeOf(TerminalNode terminal) {
     var type = terminal.getSymbol().getType();
     if (type == BSLParser.STRING || type == BSLParser.STRINGSTART
       || type == BSLParser.STRINGPART || type == BSLParser.STRINGTAIL) {
@@ -1089,6 +1120,14 @@ public class ExpressionTypeInferencer {
       // документа, считаем на месте — дерево разбора здесь доступно. Документы сравниваются
       // по ссылке: на URI в рабочей области приходится ровно один DocumentContext, а
       // сравнение самих URI нормализует проценты и стоит заметно дороже.
+      var disk = owner.getServerContext().getReferenceDatabase();
+      if (disk != null) {
+        var cached = disk.returnTypes(owner.getUri(), method.getName());
+        if (cached.isPresent()) {
+          return symbolTypeIndex.getReturnTypes(method, cached.get());
+        }
+        return symbolTypeIndex.getReturnTypes(method, snapshotBody(method, ctx));
+      }
       if (owner == ctx.documentContext) {
         // Посреди кругов по ячейкам переменных модуля тело считается по приближениям ячеек:
         // такое значение годится, пока круги идут, и пересчитывается первым же запросом
@@ -1320,6 +1359,34 @@ public class ExpressionTypeInferencer {
    * @param method метод, чьё тело разбирается.
    * @return рассчитанные типы и методы, участвовавшие в расчёте.
    */
+  public TypeSet snapshotMethodBody(MethodSymbol method) {
+    var ctx = contextFor(method.getOwner(), null);
+    ctx.visited.add(method);
+    return snapshotBody(method, ctx);
+  }
+
+  private TypeSet snapshotBody(MethodSymbol method, InferenceContext ctx) {
+    if (!method.isFunction() || ctx.depth >= MAX_DEPTH) {
+      return TypeSet.EMPTY;
+    }
+    var owner = method.getOwner();
+    var disk = java.util.Objects.requireNonNull(owner.getServerContext().getReferenceDatabase());
+    return disk.infer(owner.getUri(), method.getName(), !ctx.refining && !ctx.flowSession.cellsComputing(), () -> {
+      if (owner.hasSnapshotContent() && !owner.isSnapshotDeferred()) {
+        var nested = ctx.nested(owner, null);
+        nested.depth++;
+        return returnTypesOfBody(method, nested);
+      }
+      return owner.withSnapshotContent(document -> document.getSymbolTree().getMethodSymbol(method.getName())
+        .map(target -> {
+          var nested = ctx.nested(document, null);
+          nested.depth++;
+          nested.visited.add(target);
+          return returnTypesOfBody(target, nested);
+        }).orElseGet(() -> new MethodReturnTypeIndexer.ComputedReturnTypes(TypeSet.EMPTY, Set.of(), true)));
+    });
+  }
+
   public MethodReturnTypeIndexer.ComputedReturnTypes computeReturnTypes(MethodSymbol method) {
     var ctx = contextFor(method.getOwner(), null);
     // Метод помечается считающимся до разбора собственного тела: вызов самого себя должен

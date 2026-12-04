@@ -29,6 +29,7 @@ import com.github._1c_syntax.bsl.languageserver.context.ServerContext;
 import com.github._1c_syntax.bsl.languageserver.context.ServerContextProvider;
 import com.github._1c_syntax.bsl.languageserver.context.events.ConfigurationTypesRegisteredEvent;
 import com.github._1c_syntax.bsl.languageserver.context.events.ServerContextPopulatedEvent;
+import com.github._1c_syntax.bsl.languageserver.types.registry.BslContextHolder;
 import com.github._1c_syntax.bsl.languageserver.events.LanguageServerInitializedEvent;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -41,11 +42,14 @@ import org.eclipse.lsp4j.RelatedFullDocumentDiagnosticReport;
 import org.eclipse.lsp4j.TextDocumentClientCapabilities;
 import org.eclipse.lsp4j.WorkspaceClientCapabilities;
 import org.eclipse.lsp4j.services.LanguageClient;
+import org.jspecify.annotations.Nullable;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 
 import java.util.Collections;
+import java.net.URI;
 import java.util.List;
+import java.util.Optional;
 import java.util.function.Supplier;
 
 /**
@@ -69,6 +73,7 @@ public final class DiagnosticProvider {
   private final LanguageClientHolder clientHolder;
   private final ClientCapabilitiesHolder clientCapabilitiesHolder;
   private final ServerContextProvider serverContextProvider;
+  private final BslContextHolder platformContext;
 
   private boolean clientSupportsRefresh;
 
@@ -88,7 +93,38 @@ public final class DiagnosticProvider {
    * @return Отчет с диагностиками
    */
   public DocumentDiagnosticReport getDiagnostic(DocumentContext documentContext) {
-    var diagnostics = documentContext.getDiagnostics();
+    return report(documentContext.getDiagnostics());
+  }
+
+  public Optional<DocumentDiagnosticReport> cachedDiagnostic(DocumentContext document) {
+    return cachedDiagnostics(document).map(DiagnosticProvider::report);
+  }
+
+  public Optional<List<Diagnostic>> cachedDiagnostics(DocumentContext document) {
+    var server = document.getServerContext();
+    var database = server.getReferenceDatabase();
+    if (database == null || !server.getLanguageServerConfiguration().getDiagnosticsOptions().isAnalyzeOnStart()) {
+      return Optional.empty();
+    }
+    var key = database.diagnosticKey();
+    if (key == null) {
+      return Optional.empty();
+    }
+    var storageKey = diagnosticStorageKey(key);
+    if (storageKey == null) {
+      return Optional.empty();
+    }
+    var saved = database.diagnostics().find(storageKey, document.getUri(), document.getContentFingerprint());
+    return key.equals(database.diagnosticKey()) ? saved : Optional.empty();
+  }
+
+  public @Nullable String diagnosticStorageKey(String indexKey) {
+    return platformContext.diagnosticsCacheIdentity()
+      .map(platform -> platform.equals("bundled") ? indexKey : indexKey + "/" + platform)
+      .orElse(null);
+  }
+
+  private static DocumentDiagnosticReport report(List<Diagnostic> diagnostics) {
     var report = new RelatedFullDocumentDiagnosticReport(diagnostics);
     return new DocumentDiagnosticReport(report);
   }
@@ -154,6 +190,10 @@ public final class DiagnosticProvider {
     }
     var serverContext = serverContextProvider.getAllContexts().get(workspaceUri);
     if (serverContext != null) {
+      var database = serverContext.getReferenceDatabase();
+      if (database != null) {
+        database.invalidateDiagnosticKey();
+      }
       refreshDiagnostics(serverContext);
     }
   }
@@ -220,7 +260,9 @@ public final class DiagnosticProvider {
     var lock = documentContext.getServerContext().getDocumentLock(documentContext.getUri());
     lock.readLock().lock();
     try {
-      computeAndPublishDiagnostics(documentContext);
+      if (!documentContext.isSnapshotDeferred()) {
+        computeAndPublishDiagnostics(documentContext);
+      }
     } finally {
       lock.readLock().unlock();
     }
@@ -236,6 +278,11 @@ public final class DiagnosticProvider {
         )
       )
     );
+  }
+
+  public void publishDiagnostics(URI uri, List<Diagnostic> diagnostics, int version) {
+    clientHolder.execIfConnected(client ->
+      client.publishDiagnostics(new PublishDiagnosticsParams(uri.toString(), diagnostics, version)));
   }
 
 }

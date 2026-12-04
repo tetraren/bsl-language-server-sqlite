@@ -89,6 +89,11 @@ public class IntBasedVariableSymbol extends AbstractVariableSymbol {
   }
 
   @Override
+  public int getRangeStartLine() {
+    return startLine;
+  }
+
+  @Override
   public Range getVariableNameRange() {
     return Ranges.create(
       variableNameLine,

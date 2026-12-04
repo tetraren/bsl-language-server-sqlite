@@ -63,9 +63,7 @@ public class DescribedTypeResolver {
    */
   public TypeSet parameterTypes(ParameterDefinition parameter) {
     return parameter.getDescription()
-      .map(description -> description.types().stream()
-        .map(this::declaredType)
-        .reduce(TypeSet.EMPTY, TypeSet::union))
+      .map(description -> description.types().stream().map(this::declaredType).reduce(TypeSet.EMPTY, TypeSet::union))
       .orElse(TypeSet.EMPTY);
   }
 
@@ -80,7 +78,11 @@ public class DescribedTypeResolver {
     if (returnedValue.isEmpty()) {
       return TypeRef.UNKNOWN;
     }
-    return headName(returnedValue.get(0).name());
+    return returnType(returnedValue.getFirst().name());
+  }
+
+  TypeRef returnType(String name) {
+    return headName(name);
   }
 
   /**

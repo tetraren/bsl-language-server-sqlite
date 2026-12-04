@@ -41,7 +41,7 @@ import java.util.Map;
  * папку из общего контекста сервера и освобождает её индекс. Файлы на диске не трогаются.
  */
 @Component
-@Profile("mcp")
+@Profile("mcp & !hub-managed")
 @RequiredArgsConstructor
 public class UnregisterWorkspaceFolderTool {
 
@@ -77,8 +77,6 @@ public class UnregisterWorkspaceFolderTool {
    * @throws IllegalArgumentException Если значение не совпало ни с одной зарегистрированной рабочей
    *   папкой, за ним не стоит каталог (синтетическая рабочая область LSP-клиента) либо папку
    *   добавили не через MCP — папку редактора инструмент забирать не вправе.
-   * @throws IllegalStateException Если папку не удалось адресовать для удаления (её каталога уже
-   *   нет на диске) — папка остаётся зарегистрированной, о чём и сообщает исключение.
    */
   @McpTool(
     name = "unregister_workspace_folder",
@@ -109,7 +107,7 @@ public class UnregisterWorkspaceFolderTool {
     @McpToolParam(required = true, description = McpToolParams.WORKSPACE_FOLDER)
     String workspaceFolder
   ) {
-    var workspaceUri = workspaceResolver.resolveWorkspaceFolderUri(workspaceFolder);
+    var workspaceUri = workspaceResolver.resolveRegisteredWorkspaceFolderUri(workspaceFolder);
     if (!"file".equalsIgnoreCase(workspaceUri.getScheme())) {
       // Синтетическая рабочая область LSP-клиента (одиночный файл, untitled-буфер):
       // каталога за ней нет, снимать нечего.

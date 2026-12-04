@@ -49,7 +49,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 @Slf4j
 @Component
-@Profile("mcp")
+@Profile("mcp & !hub-managed")
 @RequiredArgsConstructor
 public class McpRootsBootstrapper {
 

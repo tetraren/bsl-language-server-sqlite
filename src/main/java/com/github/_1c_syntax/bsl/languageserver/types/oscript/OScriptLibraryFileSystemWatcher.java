@@ -21,6 +21,8 @@
  */
 package com.github._1c_syntax.bsl.languageserver.types.oscript;
 
+import com.github._1c_syntax.bsl.languageserver.utils.WorkspaceInput;
+
 import com.github._1c_syntax.bsl.languageserver.context.ServerContext;
 import com.github._1c_syntax.bsl.languageserver.events.BeforeWorkspaceRemovedEvent;
 import com.github._1c_syntax.bsl.languageserver.infrastructure.WorkspaceContextHolder;
@@ -118,7 +120,7 @@ public class OScriptLibraryFileSystemWatcher {
   public void handleIndexed(OScriptLibraryIndexedEvent event) {
     var serverContext = event.getServerContext();
     var workspaceUri = serverContext.getWorkspaceUri();
-    if (workspaceUri == null) {
+    if (workspaceUri == null || WorkspaceInput.forWorkspace(workspaceUri) != null) {
       return;
     }
     contexts.put(workspaceUri, serverContext);

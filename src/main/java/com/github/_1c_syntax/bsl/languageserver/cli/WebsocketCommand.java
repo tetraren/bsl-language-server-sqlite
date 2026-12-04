@@ -31,6 +31,7 @@ import java.util.concurrent.Callable;
 
 import static picocli.CommandLine.Command;
 import static picocli.CommandLine.Option;
+import static picocli.CommandLine.Mixin;
 
 /**
  * Запускает приложение в режиме Websocket Language Server.
@@ -100,6 +101,9 @@ public class WebsocketCommand implements Callable<Integer> {
     paramLabel = "<path>",
     defaultValue = "/mcp")
   private String mcpPath;
+
+  @Mixin
+  private PersistentCacheOptions persistentCacheOptions;
 
   private final GlobalLanguageServerConfiguration globalConfiguration;
 

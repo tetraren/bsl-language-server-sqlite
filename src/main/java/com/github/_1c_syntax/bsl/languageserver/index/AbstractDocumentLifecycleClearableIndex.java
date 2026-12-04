@@ -90,7 +90,10 @@ public abstract class AbstractDocumentLifecycleClearableIndex {
 
   @EventListener
   public void handleDocumentClosed(ServerContextDocumentClosedEvent event) {
-    clear(event.getDocumentContext().getUri());
+    var document = event.getDocumentContext();
+    if (!document.retainsSnapshotContent()) {
+      clear(document.getUri());
+    }
   }
 
   @EventListener

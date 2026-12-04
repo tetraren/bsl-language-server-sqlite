@@ -82,6 +82,13 @@ public class DefinitionTool {
     @McpToolParam(required = true, description = McpToolParams.CHARACTER)
     int character
   ) {
+    var cached = documentReader.cached(file, doc -> definitionProvider.cachedDefinition(doc, new Position(line, character))
+      .map(answer -> new Result(file, answer.map(
+        locations -> locations.stream().map(DefinitionDto::from).toList(),
+        links -> links.stream().map(DefinitionDto::from).toList()))));
+    if (cached.isPresent()) {
+      return cached.get();
+    }
     return documentReader.analyze(file, documentContext -> {
       var params = new DefinitionParams(
         new TextDocumentIdentifier(documentContext.getUri().toString()),

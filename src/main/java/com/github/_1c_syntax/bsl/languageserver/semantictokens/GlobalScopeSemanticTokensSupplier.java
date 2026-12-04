@@ -23,7 +23,6 @@ package com.github._1c_syntax.bsl.languageserver.semantictokens;
 
 import com.github._1c_syntax.bsl.languageserver.context.DocumentContext;
 import com.github._1c_syntax.bsl.languageserver.context.FileType;
-import com.github._1c_syntax.bsl.languageserver.context.symbol.SourceDefinedSymbol;
 import com.github._1c_syntax.bsl.languageserver.context.symbol.SymbolTree;
 import com.github._1c_syntax.bsl.languageserver.types.model.MemberDescriptor;
 import com.github._1c_syntax.bsl.languageserver.types.model.MemberKind;
@@ -225,7 +224,7 @@ public class GlobalScopeSemanticTokensSupplier implements SemanticTokensSupplier
     }
     // Source-defined методы (общий модуль, модуль менеджера) красит
     // MethodCallSemanticTokensSupplier как Method+Static — не дублируем.
-    if (!(member.sourceSymbol() instanceof SourceDefinedSymbol)) {
+    if (!member.isSourceDefined()) {
       var modifiers = member.async() ? DEFAULT_LIBRARY_ASYNC_MODIFIERS : DEFAULT_LIBRARY_MODIFIERS;
       helper.addRange(entries, Ranges.create(methodName), SemanticTokenTypes.Method, modifiers);
     }

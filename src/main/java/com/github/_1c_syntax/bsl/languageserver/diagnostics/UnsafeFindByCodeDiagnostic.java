@@ -149,9 +149,8 @@ public class UnsafeFindByCodeDiagnostic extends AbstractVisitorDiagnostic {
    * @return {@code true}, если использование небезопасно; {@code false} в противном случае
    */
   private boolean checkMetadataObject(String mdoRef) {
-    var configuration = documentContext.getServerContext().getConfiguration();
     var mdoReference = MdoReference.create(mdoRef);
-    var mdoOpt = configuration.findChild(mdoReference);
+    var mdoOpt = documentContext.getServerContext().findMetadata(mdoReference);
 
     if (mdoOpt.isEmpty()) {
       return false;

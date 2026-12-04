@@ -37,8 +37,6 @@ import org.aspectj.lang.annotation.Before;
 import org.jspecify.annotations.Nullable;
 import org.springframework.beans.factory.annotation.Autowired;
 
-import java.io.File;
-import java.util.Collection;
 
 /**
  * Аспект для сбора метрик производительности.
@@ -86,8 +84,8 @@ public class MeasuresAspect {
     return measureCollector.measureIt(jp::proceed, "context: symbolTree");
   }
 
-  @Before("Pointcuts.isServerContext() && execution(* populateContext(..)) && args(files)")
-  public void initializeConfiguration(JoinPoint jp, Collection<File> files) {
+  @Before("Pointcuts.isServerContext() && Pointcuts.isPopulateContextCall()")
+  public void initializeConfiguration(JoinPoint jp) {
     if (measureCollector == null) {
       return;
     }

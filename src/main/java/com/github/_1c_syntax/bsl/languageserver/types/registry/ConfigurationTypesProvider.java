@@ -31,10 +31,12 @@ import com.github._1c_syntax.bsl.languageserver.context.ServerContextProvider;
 import com.github._1c_syntax.bsl.languageserver.events.WorkspaceAddedEvent;
 import com.github._1c_syntax.bsl.languageserver.infrastructure.WorkspaceContextHolder;
 import com.github._1c_syntax.bsl.languageserver.infrastructure.WorkspaceScope;
+import com.github._1c_syntax.bsl.languageserver.references.model.ReferenceDatabase;
 import com.github._1c_syntax.bsl.languageserver.types.model.BilingualString;
 import com.github._1c_syntax.bsl.languageserver.types.model.MemberDescriptor;
 import com.github._1c_syntax.bsl.languageserver.types.model.MemberKind;
 import com.github._1c_syntax.bsl.languageserver.types.model.MemberSource;
+import com.github._1c_syntax.bsl.languageserver.types.model.TypeKind;
 import com.github._1c_syntax.bsl.languageserver.types.model.TypeRef;
 import com.github._1c_syntax.bsl.mdclasses.CF;
 import com.github._1c_syntax.bsl.mdo.Attribute;
@@ -47,12 +49,15 @@ import com.github._1c_syntax.bsl.mdo.CommonAttribute;
 import com.github._1c_syntax.bsl.mdo.DefinedType;
 import com.github._1c_syntax.bsl.mdo.DocumentJournal;
 import com.github._1c_syntax.bsl.mdo.Enum;
+import com.github._1c_syntax.bsl.mdo.Form;
 import com.github._1c_syntax.bsl.mdo.MD;
 import com.github._1c_syntax.bsl.mdo.MDObject;
 import com.github._1c_syntax.bsl.mdo.PredefinedDataOwner;
 import com.github._1c_syntax.bsl.mdo.TabularSectionOwner;
 import com.github._1c_syntax.bsl.mdo.children.PredefinedValue;
+import com.github._1c_syntax.bsl.mdo.children.ObjectForm;
 import com.github._1c_syntax.bsl.types.MDOType;
+import com.github._1c_syntax.bsl.types.MdoReference;
 import com.github._1c_syntax.bsl.types.MultiName;
 import com.github._1c_syntax.bsl.types.ValueTypeDescription;
 import lombok.RequiredArgsConstructor;
@@ -69,12 +74,15 @@ import org.springframework.stereotype.Component;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
+import com.github.benmanes.caffeine.cache.Caffeine;
 
 /**
  * Регистрирует {@link com.github._1c_syntax.bsl.languageserver.types.model.ConfigurationType}
@@ -195,6 +203,172 @@ public class ConfigurationTypesProvider {
   private final AsyncTaskExecutor platformTypesWarmupExecutor;
 
   private final AtomicBoolean registered = new AtomicBoolean(false);
+  private static final List<MDOType> SNAPSHOT_FAMILIES = MANAGER_TYPES.stream()
+    .sorted(java.util.Comparator.comparingInt((MDOType kind) ->
+      Math.max(kind.fullName().getRu().length(), kind.fullName().getEn().length())).reversed())
+    .toList();
+  private final Set<MdoReference> snapshotObjects = new HashSet<>();
+  private final Set<MDOType> snapshotNamespaces = EnumSet.noneOf(MDOType.class);
+  private final Set<String> loadingSnapshotTypes = new HashSet<>();
+  private final com.github.benmanes.caffeine.cache.Cache<String, Boolean> snapshotLookups =
+    Caffeine.newBuilder().maximumSize(32_768).build();
+  private boolean snapshotEnabled;
+
+  public synchronized void enableSnapshot(ServerContext server) {
+    if (!snapshotEnabled && !registered.get()) {
+      var database = server.getReferenceDatabase();
+      if (database != null) {
+        recorderIndex.useSnapshot(database);
+      }
+      typeRegistry.useSnapshotTypes((name, fileType) -> {
+        if (fileType == FileType.OS) {
+          server.registerSnapshotScriptType(name);
+        } else if (server.hasSnapshotMetadataSource()) {
+          loadSnapshotType(server, name);
+        }
+      });
+      snapshotEnabled = true;
+    }
+  }
+
+  private void loadSnapshotType(ServerContext server, String name) {
+    if (registered.get() || name.indexOf('<') >= 0) {
+      return;
+    }
+    var key = name.toLowerCase(Locale.ROOT);
+    if (snapshotLookups.getIfPresent(key) != null) {
+      return;
+    }
+    synchronized (this) {
+      if (snapshotLookups.getIfPresent(key) != null || !loadingSnapshotTypes.add(key)) {
+        return;
+      }
+      try {
+        loadSnapshotName(server, name);
+        snapshotLookups.put(key, Boolean.TRUE);
+      } finally {
+        loadingSnapshotTypes.remove(key);
+      }
+    }
+  }
+
+  private void loadSnapshotName(ServerContext server, String name) {
+    var database = server.getReferenceDatabase();
+    if (database == null) {
+      return;
+    }
+    var separator = name.indexOf('.');
+    if (separator < 0) {
+      for (var kind : SNAPSHOT_FAMILIES) {
+        if (matchesGroup(kind, name)) {
+          declareSnapshotNamespace(database, kind);
+          return;
+        }
+      }
+      database.metadataObject(MDOType.COMMON_MODULE, name).ifPresent(module -> {
+        var shortName = module.name().substring(module.name().indexOf('.') + 1);
+        moduleMembersProvider.declareCommonModuleType(shortName);
+        server.registerSnapshotModuleMembers(module.englishName());
+        server.registerSnapshotModuleMembers(module.name());
+      });
+      return;
+    }
+
+    var prefix = name.substring(0, separator);
+    var form = FormTypesProvider.snapshotFormReference(name, separator).orElse(null);
+    if (form != null) {
+      server.findMetadata(form).filter(Form.class::isInstance).map(Form.class::cast)
+        .ifPresent(value -> registerSnapshotForm(server, value));
+      return;
+    }
+    var end = name.indexOf('.', separator + 1);
+    var ownerName = end < 0 ? name.substring(separator + 1) : name.substring(separator + 1, end);
+    if (ownerName.isBlank()) {
+      return;
+    }
+    if ("ОпределяемыйТип".equalsIgnoreCase(prefix) || "DefinedType".equalsIgnoreCase(prefix)) {
+      registerSnapshotOwner(server, MDOType.DEFINED_TYPE, ownerName);
+      return;
+    }
+    if (matchesFamily(MDOType.EXTERNAL_DATA_SOURCE, prefix)) {
+      registerSnapshotOwner(server, MDOType.EXTERNAL_DATA_SOURCE, ownerName);
+      return;
+    }
+    if (matchesFamily(MDOType.XDTO_PACKAGE, prefix)) {
+      registerSnapshotOwner(server, MDOType.XDTO_PACKAGE, ownerName);
+      return;
+    }
+    for (var kind : SNAPSHOT_FAMILIES) {
+      if (matchesFamily(kind, prefix)) {
+        registerSnapshotOwner(server, kind, ownerName);
+        return;
+      }
+    }
+  }
+
+  private static boolean matchesFamily(MDOType kind, String prefix) {
+    var family = kind.fullName();
+    return matchesGroup(kind, prefix) || startsWithFamily(prefix, family.getRu())
+      || startsWithFamily(prefix, family.getEn());
+  }
+
+  private static boolean startsWithFamily(String prefix, String family) {
+    return !family.isBlank() && prefix.regionMatches(true, 0, family, 0, family.length());
+  }
+
+  private static boolean matchesGroup(MDOType kind, String name) {
+    var group = kind.fullGroupName();
+    return name.equalsIgnoreCase(group.getRu()) || name.equalsIgnoreCase(group.getEn());
+  }
+
+  private void registerSnapshotOwner(ServerContext server, MDOType kind, String name) {
+    server.findMetadata(MdoReference.create(kind, name)).ifPresent(md -> {
+      var reference = md.getMdoReference();
+      if (!snapshotObjects.add(reference)) {
+        return;
+      }
+      try {
+        var attributes = OBJECT_TYPES.contains(kind) || OBJECT_ONLY_TYPES.contains(kind)
+          ? server.commonAttributes() : List.<CommonAttribute>of();
+        processMdoChild(md, attributes, new HashMap<>());
+        if (kind == MDOType.EXTERNAL_DATA_SOURCE) {
+          genericExpander.registerExternalDataSourceSpecializations(List.of(md));
+        } else if (kind == MDOType.XDTO_PACKAGE) {
+          xdtoTypesProvider.register(List.of(md));
+        }
+        serviceModuleEventRegistrar.register(List.of(md));
+        server.registerSnapshotModuleMembers(reference.getMdoRefRu());
+        if (!reference.getMdoRefRu().equals(md.getMdoRef())) {
+          server.registerSnapshotModuleMembers(md.getMdoRef());
+        }
+      } catch (RuntimeException failure) {
+        snapshotObjects.remove(reference);
+        throw failure;
+      }
+    });
+  }
+
+  private void registerSnapshotForm(ServerContext server, Form form) {
+    var owner = form instanceof ObjectForm objectForm ? server.findMetadata(objectForm.getOwner()).orElse(null) : null;
+    formTypesProvider.register(server.configurationSettings(), form, owner, server.getScriptVariantLanguage());
+    server.registerSnapshotModuleMembers(form.getMdoRef());
+  }
+
+  private void declareSnapshotNamespace(ReferenceDatabase database, MDOType kind) {
+    if (snapshotNamespaces.contains(kind) || database.metadataObjects(kind).isEmpty()) {
+      return;
+    }
+    var ref = declareCollectionNamespace(kind);
+    typeRegistry.registerMemberSource(ref, () -> database.metadataObjects(kind).stream().map(object -> {
+      var shortName = object.name().substring(object.name().indexOf('.') + 1);
+      var managerName = managerNamesFor(kind.fullName(), kind.fullGroupName().getRu(),
+        kind.fullGroupName().getEn(), shortName).ru();
+      return MemberDescriptor.property(shortName, typeRegistry.intern(TypeKind.CONFIGURATION, managerName))
+        .withBilingualName(BilingualString.of(shortName, shortName));
+    }).toList(), FileType.BSL);
+    registerInheritedMembers(ref, kind.fullGroupName().getRu() + "Менеджер");
+    snapshotNamespaces.add(kind);
+  }
 
   /**
    * Регистрирует типы конфигурации текущего workspace'а (см. {@link #tryRegister()}) — в фоне
@@ -210,12 +384,13 @@ public class ConfigurationTypesProvider {
   @Order(Ordered.HIGHEST_PRECEDENCE + 1)
   public void handleEvent(WorkspaceAddedEvent event) {
     var serverContext = serverContextProvider.getAllContexts().get(event.getWorkspaceUri());
+    if (serverContext == null || serverContext.isPersistentCacheEnabled()) {
+      return;
+    }
     try {
       tryRegister();
     } finally {
-      if (serverContext != null) {
-        serverContext.finishPreparation();
-      }
+      serverContext.finishPreparation();
     }
   }
 
@@ -309,9 +484,8 @@ public class ConfigurationTypesProvider {
     // из bsl-context + развёртывание имён детей коллекции из mdclasses.
     metadataCollectionSpecializer.specialize();
 
-    // Тип на каждую форму: реквизиты, элементы, расширение по основному реквизиту
-    // и обработчики событий из Form.xml.
-    formTypesProvider.register(cf, children, projectLanguage);
+    // Тип на каждую форму: индексируем лениво, Form.xml/Form.form читаются по обращению.
+    formTypesProvider.registerLazy(cf, children, projectLanguage);
 
     // Тип на каждый объектный тип XDTO-пакета: имя как в ссылке
     // «См. XDTOПакет.<Пакет>.<Тип>», члены — свойства из схемы пакета.
@@ -354,7 +528,7 @@ public class ConfigurationTypesProvider {
       // Имя общего модуля известно уже здесь, а разбор его файла нужен только членам.
       // Тип объявляется сразу: иначе обращение в модуль из документа, разобранного раньше
       // него, не находит даже получателя.
-      moduleMembersProvider.declareCommonModuleType(md);
+      moduleMembersProvider.declareCommonModuleType(md.getName());
       return false;
     }
     if (!MANAGER_TYPES.contains(mdoType)) {
@@ -454,26 +628,39 @@ public class ConfigurationTypesProvider {
     for (var entry : collectionMembersByType.entrySet()) {
       var mdoType = entry.getKey();
       var members = entry.getValue();
-      var collectionRu = mdoType.fullGroupName().getRu();
-      var collectionEn = mdoType.fullGroupName().getEn();
-      var ref = typeRegistry.registerConfigurationType(collectionRu);
-      if (!collectionEn.equals(collectionRu)) {
-        typeRegistry.registerConfigurationTypeAlias(collectionEn, ref);
-      }
-      typeRegistry.registerDisplayName(ref, BilingualString.of(collectionRu, collectionEn));
+      var ref = declareCollectionNamespace(mdoType);
       typeRegistry.registerMemberSource(ref, () -> members, FileType.BSL);
-
-      // коллекция-namespace — глобальное свойство (имя/bilingual и value-type
-      // реестр соберёт сам из displayName/ref; declaration у коллекции нет).
-      typeRegistry.registerGlobalPropertyType(ref, FileType.BSL);
 
       // Платформенные методы коллекции-менеджера (СправочникиМенеджер,
       // ДокументыМенеджер) — уровня всех справочников/документов, например
       // `ТипВсеСсылки()`. Имя фиксированное (без generic-плейсхолдера).
-      registerInheritedMembers(ref, collectionRu + "Менеджер");
+      registerInheritedMembers(ref, mdoType.fullGroupName().getRu() + "Менеджер");
       collections++;
     }
     return collections;
+  }
+
+  /** Declares the global names without reading XML or registering their members. */
+  public boolean declareSnapshotGlobals(ReferenceDatabase database) {
+    var names = database.metadataGlobalNames().orElse(null);
+    if (names == null) {
+      return false;
+    }
+    names.commonModules().forEach(moduleMembersProvider::declareCommonModuleType);
+    names.objectKinds().stream().filter(MANAGER_TYPES::contains).forEach(this::declareCollectionNamespace);
+    return true;
+  }
+
+  private TypeRef declareCollectionNamespace(MDOType mdoType) {
+    var collectionRu = mdoType.fullGroupName().getRu();
+    var collectionEn = mdoType.fullGroupName().getEn();
+    var ref = typeRegistry.registerConfigurationType(collectionRu);
+    if (!collectionEn.equals(collectionRu)) {
+      typeRegistry.registerConfigurationTypeAlias(collectionEn, ref);
+    }
+    typeRegistry.registerDisplayName(ref, BilingualString.of(collectionRu, collectionEn));
+    typeRegistry.registerGlobalPropertyType(ref, FileType.BSL);
+    return ref;
   }
 
   /**

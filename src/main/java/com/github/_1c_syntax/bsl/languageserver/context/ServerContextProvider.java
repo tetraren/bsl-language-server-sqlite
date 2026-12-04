@@ -21,6 +21,8 @@
  */
 package com.github._1c_syntax.bsl.languageserver.context;
 
+import com.github._1c_syntax.bsl.languageserver.utils.WorkspaceInput;
+
 import com.github._1c_syntax.bsl.languageserver.client.WorkDoneProgressHelper;
 import com.github._1c_syntax.bsl.languageserver.configuration.LanguageServerConfiguration;
 import com.github._1c_syntax.bsl.languageserver.context.events.ConfigurationTypesRegisteredEvent;
@@ -139,7 +141,8 @@ public class ServerContextProvider {
       return contexts.get(workspaceUri);
     }
 
-    var rootPath = Absolute.path(workspaceUri);
+    var external = WorkspaceInput.forWorkspace(workspaceUri);
+    var rootPath = external == null ? Absolute.path(workspaceUri) : external.root();
 
     var name = workspaceName != null ? workspaceName : extractWorkspaceName(workspaceUri);
     WorkspaceContextHolder.registerWorkspace(workspaceUri, name);
@@ -214,7 +217,8 @@ public class ServerContextProvider {
    * @param workspaceFolder информация о workspace folder
    */
   public synchronized void removeWorkspace(WorkspaceFolder workspaceFolder) {
-    var uri = Absolute.uri(workspaceFolder.getUri());
+    var registeredUri = URI.create(workspaceFolder.getUri());
+    var uri = contexts.containsKey(registeredUri) ? registeredUri : Absolute.uri(workspaceFolder.getUri());
     var preparing = contexts.get(uri);
     if (preparing == null) {
       return;
@@ -281,7 +285,10 @@ public class ServerContextProvider {
     return contexts.keySet().stream()
       .filter(workspaceUri -> documentUriString.startsWith(workspaceUri.toString()))
       .findFirst()
-      .map(contexts::get);
+      .map(contexts::get)
+      .or(() -> contexts.values().stream()
+        .filter(context -> context.getReferenceDatabase() != null && context.getDocuments().containsKey(documentUri))
+        .findFirst());
   }
 
   /**
@@ -453,7 +460,11 @@ public class ServerContextProvider {
   public void onWorkspaceAdded(WorkspaceAddedEvent event) {
     // Контекст ищется по точному URI рабочей области — так же, как его находит обработчик,
     // который подготовку заканчивает: начатую одним, а не найденную другим, ждали бы вечно.
-    Optional.ofNullable(contexts.get(event.getWorkspaceUri())).ifPresent(ServerContext::beginPreparation);
+    var context = contexts.get(event.getWorkspaceUri());
+    // Persistent workspaces prepare types synchronously on demand. No background job owns a future here.
+    if (context != null && !context.isPersistentCacheEnabled()) {
+      context.beginPreparation();
+    }
   }
 
   /**

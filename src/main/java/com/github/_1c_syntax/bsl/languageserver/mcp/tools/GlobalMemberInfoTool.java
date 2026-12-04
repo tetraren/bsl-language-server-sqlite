@@ -102,8 +102,9 @@ public class GlobalMemberInfoTool {
     @Nullable Language language
   ) {
     var effectiveLanguage = language == null ? Language.RU : language;
-    try (var ignored = WorkspaceContextHolder.forUri(
-      workspaceResolver.resolveWorkspaceFolderUri(workspaceFolder))) {
+    var workspace = workspaceResolver.registeredContext(workspaceFolder);
+    try (var ignored = WorkspaceContextHolder.forUri(workspace.getWorkspaceUri())) {
+      workspace.prepareGlobalMembers(fileType);
       var member = globalScopeProvider.globalMember(name, fileType);
       if (member.isPresent()) {
         var resolved = member.get();

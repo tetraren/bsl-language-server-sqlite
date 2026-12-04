@@ -323,6 +323,9 @@ public class MethodReturnTypeIndexer extends AbstractDocumentLifecycleClearableI
 
   private void reindexDocument(DocumentContext documentContext) {
     clear(documentContext.getUri());
+    if (documentContext.getServerContext().getReferenceDatabase() != null) {
+      return;
+    }
     var changed = recomputeDocument(documentContext);
     if (maintenance) {
       // Идёт общий проход, и разбор здесь — его же догрузка. Складывать «изменившиеся» в
@@ -347,6 +350,9 @@ public class MethodReturnTypeIndexer extends AbstractDocumentLifecycleClearableI
   @EventListener
   public synchronized void handleServerContextPopulated(ServerContextPopulatedEvent event) {
     var serverContext = event.getSource();
+    if (serverContext.getReferenceDatabase() != null) {
+      return;
+    }
     maintenance = true;
     var deferred = pending.size();
     var startedAt = System.nanoTime();

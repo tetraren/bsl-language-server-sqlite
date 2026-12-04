@@ -31,6 +31,9 @@ import com.github._1c_syntax.bsl.languageserver.mcp.dto.RangeDto;
 import com.github._1c_syntax.bsl.languageserver.mcp.dto.SymbolTextDto;
 import com.github._1c_syntax.bsl.languageserver.mcp.dto.SymbolTextResultDto;
 import com.github._1c_syntax.bsl.languageserver.providers.DocumentSymbolProvider;
+import com.github._1c_syntax.bsl.languageserver.references.model.ReferenceDatabase;
+import com.github._1c_syntax.bsl.parser.BSLLexer;
+import com.github._1c_syntax.bsl.parser.BSLTokenizer;
 import com.github._1c_syntax.bsl.parser.description.MethodDescription;
 import lombok.RequiredArgsConstructor;
 import org.eclipse.lsp4j.Position;
@@ -40,7 +43,9 @@ import org.springframework.ai.mcp.annotation.McpToolParam;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
+import java.util.Arrays;
 import java.util.List;
+import java.util.Optional;
 import java.util.function.Function;
 
 /**
@@ -121,6 +126,14 @@ public class SymbolTextTool {
     var symbolName = trimmed(name);
     if (!symbolName.isEmpty()) {
       var symbolScope = trimmed(scope);
+      if (symbolScope.isEmpty() || MODULE_SCOPE.equalsIgnoreCase(symbolScope)) {
+        var cached = documentReader.cached(file, document -> document.getServerContext().getReferenceDatabase()
+          .namedMethod(document.getUri(), symbolName)
+          .flatMap(lookup -> document.readSnapshotLines().flatMap(lines -> fromSnapshot(file, lines, lookup.method()))));
+        if (cached.isPresent()) {
+          return cached.get();
+        }
+      }
       return collect(file, documentContext -> symbolsNamed(documentContext, symbolName, symbolScope));
     }
     if (line == null) {
@@ -129,6 +142,34 @@ public class SymbolTextTool {
     }
     var position = position(line, character);
     return collect(file, documentContext -> symbolAt(documentContext, position));
+  }
+
+  private static Optional<SymbolTextResultDto> fromSnapshot(String file, String[] lines,
+                                                           ReferenceDatabase.@Nullable NamedMethod method) {
+    if (method == null) {
+      return Optional.of(new SymbolTextResultDto(file, 0, List.of()));
+    }
+    String description = null;
+    if (method.commentFirst() >= 0) {
+      // Reuse the normal description parser for the comment alone. Directives interleaved with
+      // comment lines require the ordinary full-document token context.
+      if (method.commentLast() < method.commentFirst() || method.commentLast() >= lines.length) {
+        return Optional.empty();
+      }
+      var comments = Arrays.asList(lines).subList(method.commentFirst(), method.commentLast() + 1);
+      if (comments.stream().anyMatch(line -> !line.stripLeading().startsWith("//"))) {
+        return Optional.empty();
+      }
+      var tokens = new BSLTokenizer(String.join("\n", comments)).getTokens().stream()
+        .filter(token -> token.getType() == BSLLexer.LINE_COMMENT).toList();
+      if (tokens.size() != comments.size()) {
+        return Optional.empty();
+      }
+      description = MethodDescription.create(tokens).getDescription();
+    }
+    var dto = new SymbolTextDto(method.name(), method.kind().name(), MODULE_SCOPE, RangeDto.from(method.range()),
+      DocumentContext.getText(lines, method.range()), description);
+    return Optional.of(new SymbolTextResultDto(file, 1, List.of(dto)));
   }
 
   private SymbolTextResultDto collect(String file, Function<DocumentContext, List<SourceDefinedSymbol>> search) {

@@ -33,6 +33,8 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class McpWorkspaceResolverTest {
@@ -72,6 +74,19 @@ class McpWorkspaceResolverTest {
     when(serverContextProvider.getAllContexts()).thenReturn(contexts);
 
     assertThat(resolver.resolveWorkspaceFolderUri(second.toString())).isEqualTo(second);
+    verify(contexts.get(second)).prepareSnapshotServices();
+  }
+
+  @Test
+  void resolvesRegisteredFolderWithoutPreparingSnapshotServices() {
+    var registered = Absolute.path("src/test/resources/cli").toUri();
+    var ctx = contextOf(registered);
+    when(serverContextProvider.getAllContexts()).thenReturn(Map.of(registered, ctx));
+
+    assertThat(resolver.resolveRegisteredWorkspaceFolderUri(registered.toString())).isEqualTo(registered);
+    assertThat(resolver.resolveRegisteredWorkspaceFolderUri(Absolute.path("src/test/resources/cli").toString()))
+      .isEqualTo(registered);
+    verify(ctx, never()).prepareSnapshotServices();
   }
 
   @Test

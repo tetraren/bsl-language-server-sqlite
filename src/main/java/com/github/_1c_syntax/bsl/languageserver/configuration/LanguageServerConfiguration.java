@@ -21,6 +21,8 @@
  */
 package com.github._1c_syntax.bsl.languageserver.configuration;
 
+import com.github._1c_syntax.bsl.languageserver.utils.WorkspaceInput;
+
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
@@ -59,6 +61,9 @@ import tools.jackson.databind.json.JsonMapper;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.UncheckedIOException;
+import java.nio.file.NoSuchFileException;
 import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -203,6 +208,13 @@ public class LanguageServerConfiguration {
       return;
     }
 
+    var external = WorkspaceInput.forWorkspace(workspaceUri);
+    if (external != null) {
+      loadWorkspaceConfiguration(external, defaultConfigFileName);
+      captureInitialSnapshot();
+      return;
+    }
+
     Path workspaceRoot;
     try {
       workspaceRoot = Absolute.path(workspaceUri);
@@ -301,6 +313,11 @@ public class LanguageServerConfiguration {
     Path rootPath = null;
     var pathFromConfiguration = configuration.getConfigurationRoot();
 
+    var external = WorkspaceInput.forWorkspace(srcDir);
+    if (external != null) {
+      return pathFromConfiguration == null ? srcDir : external.resolve(srcDir, pathFromConfiguration);
+    }
+
     if (pathFromConfiguration == null) {
       rootPath = Absolute.path(srcDir);
     } else {
@@ -315,20 +332,38 @@ public class LanguageServerConfiguration {
     return rootPath;
   }
 
+  void loadWorkspaceConfiguration(WorkspaceInput external, String name) {
+    if (name == null || name.isBlank()) {
+      return;
+    }
+    var path = external.resolve(external.root(), Path.of(name));
+    if (path.equals(external.root())) {
+      return;
+    }
+    try (var stream = external.open(path)) {
+      loadConfiguration(stream);
+      this.configurationFile = path.toFile();
+    } catch (NoSuchFileException absent) {
+      // The workspace can use the built-in settings.
+    } catch (IOException failure) {
+      throw new UncheckedIOException(failure);
+    }
+  }
+
   private void loadConfigurationFile(File configurationFile) {
+    try (var stream = Files.newInputStream(configurationFile.toPath())) {
+      loadConfiguration(stream);
+    } catch (IOException e) {
+      LOGGER.error("Can't deserialize configuration file", e);
+    }
+  }
+
+  private void loadConfiguration(InputStream stream) throws IOException {
     var mapper = JsonMapper.builder()
       .enable(ACCEPT_CASE_INSENSITIVE_ENUMS)
       .build();
 
-    LanguageServerConfiguration configuration;
-    try (var inputStream = Files.newInputStream(configurationFile.toPath())) {
-      configuration = mapper.readValue(inputStream, LanguageServerConfiguration.class);
-    } catch (IOException e) {
-      LOGGER.error("Can't deserialize configuration file", e);
-      return;
-    }
-
-    copyPropertiesFrom(configuration);
+    copyPropertiesFrom(mapper.readValue(stream, LanguageServerConfiguration.class));
   }
 
   @SneakyThrows

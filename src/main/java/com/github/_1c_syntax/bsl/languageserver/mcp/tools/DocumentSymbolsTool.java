@@ -74,6 +74,11 @@ public class DocumentSymbolsTool {
     @McpToolParam(required = true, description = McpToolParams.FILE)
     String file
   ) {
+    var cached = documentReader.cached(file, doc -> doc.getServerContext().getReferenceDatabase().outline(doc.getUri())
+      .map(symbols -> new Result(file, symbols.stream().map(SymbolDto::from).toList())));
+    if (cached.isPresent()) {
+      return cached.get();
+    }
     return documentReader.read(file, documentContext -> {
       var symbols = documentSymbolProvider.getDocumentSymbols(documentContext).stream()
         .map(SymbolDto::from)

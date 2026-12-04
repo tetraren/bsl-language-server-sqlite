@@ -22,7 +22,9 @@
 package com.github._1c_syntax.bsl.languageserver.references;
 
 import com.github._1c_syntax.bsl.languageserver.context.AbstractServerContextAwareTest;
+import com.github._1c_syntax.bsl.languageserver.references.model.OccurrenceType;
 import com.github._1c_syntax.bsl.languageserver.references.model.Reference;
+import com.github._1c_syntax.bsl.languageserver.references.model.SymbolOccurrence;
 import com.github._1c_syntax.bsl.languageserver.references.model.SymbolOccurrenceRepository;
 import com.github._1c_syntax.bsl.languageserver.types.oscript.OScriptLibraryIndex;
 import com.github._1c_syntax.bsl.languageserver.util.CleanupContextBeforeClassAndAfterClass;
@@ -433,10 +435,8 @@ class ReferenceIndexTest extends AbstractServerContextAwareTest {
       // given - workspace 1 is already initialized with PATH_TO_METADATA in @BeforeEach
       // Manually add a reference to workspace 1's repos to verify isolation
       var workspace1Uri = context.getDocuments().keySet().iterator().next();
-      var occurrence = referenceIndex.methodCallOccurrence(
-        workspace1Uri, "CommonModule.TestModule", ModuleType.CommonModule, "TestMethod",
-        Ranges.create(0, 0, 10)
-      );
+      var key = referenceIndex.methodKey("CommonModule.TestModule", ModuleType.CommonModule, "TestMethod");
+      var occurrence = SymbolOccurrence.of(OccurrenceType.REFERENCE, key, workspace1Uri, Ranges.create(0, 0, 10));
       referenceIndex.replaceReferences(workspace1Uri, java.util.List.of(occurrence));
 
       // Build the same Symbol key used for both workspaces

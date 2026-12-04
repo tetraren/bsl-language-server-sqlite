@@ -27,11 +27,11 @@ import com.github._1c_syntax.bsl.languageserver.configuration.diagnostics.Mode;
 import com.github._1c_syntax.bsl.languageserver.configuration.diagnostics.SkipSupport;
 import com.github._1c_syntax.bsl.languageserver.context.DocumentContext;
 import com.github._1c_syntax.bsl.languageserver.context.FileType;
+import com.github._1c_syntax.bsl.languageserver.context.ServerContext;
 import com.github._1c_syntax.bsl.languageserver.diagnostics.BSLDiagnostic;
 import com.github._1c_syntax.bsl.languageserver.diagnostics.metadata.DiagnosticCompatibilityMode;
 import com.github._1c_syntax.bsl.languageserver.diagnostics.info.DiagnosticInfo;
 import com.github._1c_syntax.bsl.languageserver.diagnostics.metadata.DiagnosticScope;
-import com.github._1c_syntax.bsl.mdclasses.CF;
 import com.github._1c_syntax.bsl.mdo.MD;
 import com.github._1c_syntax.bsl.mdo.MDChild;
 import com.github._1c_syntax.bsl.support.CompatibilityMode;
@@ -68,7 +68,7 @@ public class DiagnosticsConfiguration {
       var fileType = documentContext.getFileType();
       var compatibilityMode = documentContext
         .getServerContext()
-        .getConfiguration()
+        .configurationSettings()
         .getCompatibilityMode();
       var moduleType = documentContext.getModuleType();
 
@@ -96,15 +96,16 @@ public class DiagnosticsConfiguration {
   }
 
   private static boolean filterSubsystems(DocumentContext documentContext, DiagnosticsOptions diagnosticsOptions) {
-    var mdoObject = documentContext.getMdObject();
     var subsystemsFilter = diagnosticsOptions.getSubsystemsFilter();
-
-    if (mdoObject.isEmpty()
-      || (subsystemsFilter.getInclude().isEmpty() && subsystemsFilter.getExclude().isEmpty())) {
+    if (subsystemsFilter.getInclude().isEmpty() && subsystemsFilter.getExclude().isEmpty()) {
+      return true;
+    }
+    var mdoObject = documentContext.getMdObject();
+    if (mdoObject.isEmpty()) {
       return true;
     }
 
-    var subsystemsNames = getSubsystemNames(documentContext.getServerContext().getConfiguration(), mdoObject.get());
+    var subsystemsNames = getSubsystemNames(documentContext.getServerContext(), mdoObject.get());
 
     var include = subsystemsFilter.getInclude().isEmpty()
       || subsystemsNames.stream()
@@ -235,18 +236,18 @@ public class DiagnosticsConfiguration {
     return diagnosticLevel.getValue() <= minimumLevel.getValue();
   }
 
-  private static List<String> getSubsystemNames(CF configuration, MD mdObject) {
-    var subsystemsNames = configuration
-      .includedSubsystems(mdObject, true)
+  private static List<String> getSubsystemNames(ServerContext server, MD mdObject) {
+    var subsystemsNames = server
+      .includedSubsystems(mdObject)
       .stream()
       .map(MD::getName)
       .collect(Collectors.toList());
 
     // если объект не обнаружен, попробуем поискать его родителя
     if (subsystemsNames.isEmpty() && mdObject instanceof MDChild child) {
-      var parent = configuration.findChild(child.getOwner());
+      var parent = server.findMetadata(child.getOwner());
       if (parent.isPresent()) {
-        subsystemsNames = getSubsystemNames(configuration, parent.get());
+        subsystemsNames = getSubsystemNames(server, parent.get());
       }
     }
     return subsystemsNames;

@@ -68,6 +68,12 @@ public class BslContextHolder {
     return cached.getOrCompute().map(PlatformContextProviderFactory.PlatformContexts::provider);
   }
 
+  public Optional<String> diagnosticsCacheIdentity() {
+    var installed = cached.getOrCompute();
+    return installed.isEmpty() ? Optional.of("bundled")
+      : installed.map(PlatformContextProviderFactory.PlatformContexts::diagnosticsFingerprint);
+  }
+
   /**
    * Возвращает {@link QueryContextProvider} — контекст языка запросов. Читается
    * тем же разбором справки, что и контекст встроенного языка, но держится

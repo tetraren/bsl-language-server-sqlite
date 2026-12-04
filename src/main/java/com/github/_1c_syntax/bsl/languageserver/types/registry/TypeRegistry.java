@@ -47,6 +47,8 @@ import com.github._1c_syntax.bsl.languageserver.types.model.UserType;
 import com.github._1c_syntax.bsl.context.api.ContextNames;
 import com.github._1c_syntax.bsl.context.api.Placeholder;
 import com.github._1c_syntax.utils.GenericInterner;
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.Nullable;
@@ -55,6 +57,7 @@ import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
+import java.net.URI;
 import java.util.AbstractList;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -74,6 +77,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.atomic.AtomicReferenceArray;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
@@ -130,7 +134,7 @@ public class TypeRegistry {
   private final DefinedTypesIndex definedTypes;
 
   /** Интернер TypeRef: канонический инстанс на пару (kind, qualifiedName). */
-  private final GenericInterner<TypeRef> refInterner = new GenericInterner<>();
+  private final ConcurrentHashMap<TypeRef, TypeRef> refInterner = new ConcurrentHashMap<>();
   /** Алиасы (включая Ru/En) → канонический TypeRef. Ключ — имя без учёта регистра. */
   private final Map<NameKey, TypeRef> aliasIndex = new ConcurrentHashMap<>();
 
@@ -211,7 +215,26 @@ public class TypeRegistry {
    */
   private final AtomicLong globalContextEpoch = new AtomicLong();
   private final Object globalContextLock = new Object();
-  private final Map<MembersKey, CachedMembers> membersCache = new ConcurrentHashMap<>();
+  private static final int MEMBERS_CACHE_MAX_SIZE = 128;
+  private final Map<FileType, CachedMembers> globalMembersCache = new ConcurrentHashMap<>(4);
+  private final Cache<MembersKey, CachedMembers> membersCache = Caffeine.newBuilder()
+    .maximumSize(MEMBERS_CACHE_MAX_SIZE)
+    .build();
+  private final ThreadLocal<Integer> suppressGlobalEpochBump = ThreadLocal.withInitial(() -> 0);
+  private final ThreadLocal<@Nullable FormTypeRecorder> activeFormRecorder = new ThreadLocal<>();
+
+  static final class FormTypeRecorder {
+    final List<TypeRef> refs = new ArrayList<>();
+    final List<String> aliases = new ArrayList<>();
+
+    void recordType(TypeRef ref) {
+      refs.add(ref);
+    }
+
+    void recordAlias(String alias) {
+      aliases.add(alias);
+    }
+  }
   /**
    * Пер-типовые поколения memo членов: точечная инвалидация ({@link #invalidateMembers})
    * инкрементирует поколение ключа, а {@link #getMembers} штампует им запись кэша и
@@ -380,7 +403,9 @@ public class TypeRegistry {
    * возвращает каноническую ссылку.
    */
   public TypeRef intern(TypeKind kind, String qualifiedName) {
-    return refInterner.intern(new TypeRef(kind, qualifiedName));
+    var candidate = new TypeRef(kind, qualifiedName);
+    var existing = refInterner.putIfAbsent(candidate, candidate);
+    return existing != null ? existing : candidate;
   }
 
   /**
@@ -390,7 +415,122 @@ public class TypeRegistry {
     if (name == null || name.isEmpty()) {
       return Optional.empty();
     }
-    return Optional.ofNullable(aliasIndex.get(new NameKey(name)));
+    var ref = resolveBslName(name);
+    if (ref == null) {
+      loadSnapshotType(name, FileType.OS);
+      ref = registeredType(name);
+    }
+    return Optional.ofNullable(ref);
+  }
+
+  private @Nullable TypeRef registeredType(String name) {
+    return aliasIndex.get(new NameKey(name));
+  }
+
+  private @Nullable TypeRef resolveBslName(String name) {
+    var ref = registeredType(name);
+    if (ref != null) {
+      return ref;
+    }
+    loadSnapshotType(name, FileType.BSL);
+    return registeredType(name);
+  }
+
+  private volatile @Nullable BiConsumer<String, FileType> snapshotTypes;
+  private volatile @Nullable Consumer<String> lazyFormLoader;
+
+  void useSnapshotTypes(BiConsumer<String, FileType> loader) {
+    snapshotTypes = loader;
+  }
+
+  void useLazyFormLoader(Consumer<String> loader) {
+    lazyFormLoader = loader;
+  }
+
+  void loadSnapshotType(String name, FileType fileType) {
+    var loader = snapshotTypes;
+    if (loader != null) {
+      loader.accept(name, fileType);
+    }
+    if (fileType == FileType.BSL) {
+      var formLoader = lazyFormLoader;
+      if (formLoader != null) {
+        formLoader.accept(name);
+      }
+    }
+  }
+
+  void runWithoutGlobalEpochBump(Runnable action) {
+    int depth = suppressGlobalEpochBump.get();
+    suppressGlobalEpochBump.set(depth + 1);
+    try {
+      action.run();
+    } finally {
+      if (depth == 0) {
+        suppressGlobalEpochBump.remove();
+      } else {
+        suppressGlobalEpochBump.set(depth);
+      }
+    }
+  }
+
+  void recordFormTypes(FormTypeRecorder recorder, Runnable action) {
+    var previous = activeFormRecorder.get();
+    activeFormRecorder.set(recorder);
+    try {
+      action.run();
+    } finally {
+      if (previous == null) {
+        activeFormRecorder.remove();
+      } else {
+        activeFormRecorder.set(previous);
+      }
+    }
+  }
+
+  <T> T withoutFormTypeRecording(Supplier<T> action) {
+    var previous = activeFormRecorder.get();
+    if (previous == null) {
+      return action.get();
+    }
+    activeFormRecorder.remove();
+    try {
+      return action.get();
+    } finally {
+      activeFormRecorder.set(previous);
+    }
+  }
+
+  void unregisterFormTypes(Collection<TypeRef> refs, Collection<String> aliases) {
+    if (refs.isEmpty() && aliases.isEmpty()) {
+      return;
+    }
+    var owned = new java.util.HashSet<>(refs);
+    for (var alias : aliases) {
+      var key = new NameKey(alias);
+      var mapped = aliasIndex.get(key);
+      if (mapped != null && owned.contains(mapped)) {
+        aliasIndex.remove(key, mapped);
+      }
+    }
+    for (var ref : refs) {
+      types.remove(ref);
+      displayNames.remove(ref);
+      extensions.remove(ref);
+      openStructures.remove(ref);
+      specializedFrom.remove(ref);
+      collectionTraits.remove(ref);
+      refInterner.remove(ref);
+      for (var fileType : FILE_TYPES) {
+        memberSources.get(fileType).remove(ref);
+        memberSuppressions.get(fileType).remove(ref);
+        visibleTypes.get(fileType).remove(ref);
+        typeMetadata.get(fileType).remove(ref);
+        var key = new MembersKey(ref, fileType);
+        membersCache.invalidate(key);
+        membersGeneration.remove(key);
+      }
+    }
   }
 
   /**
@@ -408,6 +548,9 @@ public class TypeRegistry {
   public TypeSet resolveSet(String name) {
     if (name.isEmpty()) {
       return TypeSet.EMPTY;
+    }
+    if (!definedTypes.knows(name) && registeredType(name) == null) {
+      loadSnapshotType(name, FileType.BSL);
     }
     if (definedTypes.knows(name)) {
       return definedTypes.compositionOf(name, this::asTypeSet);
@@ -505,7 +648,14 @@ public class TypeRegistry {
    * только если он видим в {@code fileType} (см. {@link #isVisibleIn}).
    */
   public Optional<TypeRef> resolve(String name, FileType fileType) {
-    return resolve(name).filter(ref -> isVisibleIn(ref, fileType));
+    if (name == null || name.isEmpty()) {
+      return Optional.empty();
+    }
+    if (fileType == FileType.OS) {
+      loadSnapshotType(name, fileType);
+      return Optional.ofNullable(registeredType(name)).filter(ref -> isVisibleIn(ref, fileType));
+    }
+    return Optional.ofNullable(resolveBslName(name)).filter(ref -> isVisibleIn(ref, fileType));
   }
 
   /**
@@ -580,6 +730,9 @@ public class TypeRegistry {
     if (cached != null) {
       return cached;
     }
+    if (fileType == FileType.BSL && (ref.kind() == TypeKind.CONFIGURATION || ref.qualifiedName().indexOf('.') >= 0)) {
+      loadSnapshotType(ref.qualifiedName(), fileType);
+    }
     if (GLOBAL_CONTEXT.equals(ref)) {
       // Членов глобального контекста спрашивает почти каждое выражение, и после сброса
       // их собирали бы заново все потоки разом: собирает один, остальные ждут его сборку.
@@ -591,12 +744,36 @@ public class TypeRegistry {
     return computeAndCacheMembers(ref, fileType);
   }
 
+  /** Reuses populated member data without retaining another type and its source symbols. */
+  public Collection<MemberDescriptor> getMembersWithoutCaching(TypeRef ref, FileType fileType) {
+    var cached = cachedMembers(ref, fileType);
+    if (cached != null) {
+      return cached;
+    }
+    if (fileType == FileType.BSL && (ref.kind() == TypeKind.CONFIGURATION || ref.qualifiedName().indexOf('.') >= 0)) {
+      loadSnapshotType(ref.qualifiedName(), fileType);
+    }
+    return computeMembers(ref, fileType, false);
+  }
+
   private @Nullable Collection<MemberDescriptor> cachedMembers(TypeRef ref, FileType fileType) {
     var key = new MembersKey(ref, fileType);
-    var cached = membersCache.get(key);
-    if (cached != null && cached.epoch() == membersEpochOf(ref)
-      && cached.generation() == membersGeneration.getOrDefault(key, 0L)) {
-      return cached.members();
+    if (GLOBAL_CONTEXT.equals(ref)) {
+      var cached = globalMembersCache.get(fileType);
+      if (cached != null) {
+        if (isCurrentMemberCache(key, cached)) {
+          return cached.members();
+        }
+        globalMembersCache.remove(fileType, cached);
+      }
+      return null;
+    }
+    var cached = membersCache.getIfPresent(key);
+    if (cached != null) {
+      if (isCurrentMemberCache(key, cached)) {
+        return cached.members();
+      }
+      membersCache.asMap().remove(key, cached);
     }
     return null;
   }
@@ -605,11 +782,16 @@ public class TypeRegistry {
     return GLOBAL_CONTEXT.equals(ref) ? globalContextEpoch.get() : membersEpoch.get();
   }
 
+  private boolean isCurrentMemberCache(MembersKey key, CachedMembers cached) {
+    return cached.epoch() == membersEpochOf(key.ref())
+      && cached.generation() == membersGeneration.getOrDefault(key, 0L);
+  }
+
   private Collection<MemberDescriptor> computeAndCacheMembers(TypeRef ref, FileType fileType) {
     var epoch = membersEpochOf(ref);
     var key = new MembersKey(ref, fileType);
     var generation = membersGeneration.getOrDefault(key, 0L);
-    var members = computeMembers(ref, fileType);
+    var members = computeMembers(ref, fileType, !GLOBAL_CONTEXT.equals(ref));
     AtomicReferenceArray<MemberDescriptor> slots = null;
     if (GLOBAL_CONTEXT.equals(ref)) {
       // Символ-источник глобального свойства освежается на месте (см.
@@ -617,11 +799,12 @@ public class TypeRegistry {
       // которые обращаются к сохранённому виду списка без globalContextLock.
       slots = new AtomicReferenceArray<>(members.toArray(MemberDescriptor[]::new));
       members = globalMembersView(slots);
+      var computed = new CachedMembers(epoch, generation, members, slots);
+      globalMembersCache.compute(fileType, (ignored, previous) -> isCurrentMemberCache(key, computed) ? computed : previous);
+      return members;
     }
-    // Штампуем поколением, снятым ДО вычисления: если во время computeMembers прошла
-    // точечная инвалидация (bump поколения), запись окажется устаревшей и будет
-    // отвергнута следующим чтением — гонка «публикация устаревшего результата» закрыта.
-    membersCache.put(key, new CachedMembers(epoch, generation, members, slots));
+    var computed = new CachedMembers(epoch, generation, members, null);
+    membersCache.asMap().compute(key, (ignored, previous) -> isCurrentMemberCache(key, computed) ? computed : previous);
     return members;
   }
 
@@ -755,7 +938,7 @@ public class TypeRegistry {
     synchronized (globalContextLock) {
       globalPropertySymbols.put(ref, new WeakReference<>(declaration));
       for (var fileType : FILE_TYPES) {
-        var cached = membersCache.get(new MembersKey(GLOBAL_CONTEXT, fileType));
+        var cached = globalMembersCache.get(fileType);
         var slots = cached == null ? null : cached.slots();
         if (slots != null) {
           replaceDeclaration(slots, declaration);
@@ -770,6 +953,7 @@ public class TypeRegistry {
       // Документ сравнивается по ссылке — он у символа один и тот же, а полное равенство
       // сравнивало бы адреса всех членов глобального контекста.
       if (member.sourceSymbol() instanceof SourceDefinedSymbol source && source != declaration
+        && source.getName().equals(declaration.getName())
         && source.getOwner() == declaration.getOwner() && declaration.equals(source)) {
         slots.set(i, member.withSourceSymbol(declaration));
       }
@@ -837,7 +1021,7 @@ public class TypeRegistry {
     return resolve(name).map(ref -> !getConstructors(ref, fileType).isEmpty()).orElse(false);
   }
 
-  private List<MemberDescriptor> computeMembers(TypeRef ref, FileType fileType) {
+  private List<MemberDescriptor> computeMembers(TypeRef ref, FileType fileType, boolean compactSources) {
     // Snapshot: список source'ов может модифицироваться параллельно через
     // registerMemberSource/registerMemberOverride (Phase B/C MetadataCollectionSpecializer
     // и др. workspace-scoped провайдеры). Список — CopyOnWriteArrayList,
@@ -864,6 +1048,9 @@ public class TypeRegistry {
     }
     // Неизменяемый список: память шарится между вызовами, случайная мутация
     // упадёт сразу (все потребители только итерируют).
+    if (compactSources) {
+      byNameAndKind.replaceAll((key, member) -> member.compactSource());
+    }
     return List.copyOf(byNameAndKind.values());
   }
 
@@ -994,10 +1181,18 @@ public class TypeRegistry {
    * @param ref тип, memo членов которого нужно пересобрать.
    */
   public void invalidateMembers(TypeRef ref) {
+    if (GLOBAL_CONTEXT.equals(ref)) {
+      for (var fileType : FILE_TYPES) {
+        var key = new MembersKey(ref, fileType);
+        membersGeneration.merge(key, 1L, Long::sum);
+        globalMembersCache.remove(fileType);
+      }
+      return;
+    }
     for (var fileType : FILE_TYPES) {
       var key = new MembersKey(ref, fileType);
       membersGeneration.merge(key, 1L, Long::sum);
-      membersCache.remove(key);
+      membersCache.invalidate(key);
     }
   }
 
@@ -1058,10 +1253,16 @@ public class TypeRegistry {
     populated = true;
     membersEpoch.incrementAndGet();
     globalContextEpoch.incrementAndGet();
+    globalMembersCache.clear();
+    membersCache.invalidateAll();
   }
 
   /** Сдвинуть эпоху memo членов после мутации источников или подавлений типа {@code ref}. */
   private void membersChanged(TypeRef ref) {
+    if (suppressGlobalEpochBump.get() > 0 && !GLOBAL_CONTEXT.equals(ref)) {
+      invalidateMembers(ref);
+      return;
+    }
     membersEpoch.incrementAndGet();
     if (GLOBAL_CONTEXT.equals(ref)) {
       globalContextEpoch.incrementAndGet();
@@ -1130,7 +1331,7 @@ public class TypeRegistry {
     if (specializedName == null || specializedName.isBlank() || genericRef == null) {
       return TypeRef.UNKNOWN;
     }
-    var existing = resolve(specializedName).orElse(null);
+    var existing = registeredType(specializedName);
     var specializedRef = existing != null
       ? existing
       : intern(genericRef.kind(), specializedName);
@@ -1142,6 +1343,11 @@ public class TypeRegistry {
       types.put(specializedRef, hydrate(specializedRef));
       addAlias(specializedName, specializedRef);
       registerFileType(specializedRef, fileType);
+      var recorder = activeFormRecorder.get();
+      if (recorder != null) {
+        recorder.recordType(specializedRef);
+        recorder.recordAlias(specializedName);
+      }
     }
     registerSpecialization(specializedRef, genericRef, bindings, fileType);
     return specializedRef;
@@ -1475,8 +1681,13 @@ public class TypeRegistry {
    * @return интернированный {@link TypeRef} зарегистрированного типа.
    */
   public TypeRef registerUserType(String qualifiedName, SourceDefinedSymbol declaration, FileType fileType) {
+    return registerUserType(qualifiedName, declaration, fileType, null);
+  }
+
+  public TypeRef registerUserType(String qualifiedName, SourceDefinedSymbol declaration, FileType fileType,
+                                  @Nullable URI declarationUri) {
     var ref = intern(TypeKind.USER, qualifiedName);
-    types.put(ref, new UserType(ref, declaration));
+    types.put(ref, new UserType(ref, declaration, declarationUri));
     // Объявление пользовательского типа — символ-источник его члена в глобальном контексте, если
     // тип — глобальное свойство. Пометка глобальным свойством сбрасывает memo сама.
     if (isGlobalPropertyType(ref)) {
@@ -1506,7 +1717,7 @@ public class TypeRegistry {
    * регистрации.
    */
   public TypeRef registerConfigurationType(String qualifiedName) {
-    var existing = resolve(qualifiedName).orElse(null);
+    var existing = registeredType(qualifiedName);
     if (existing != null) {
       // Имя уже занято каноническим типом — садимся на него, лишь дорегистрируя
       // BSL-видимость (конфигурационные члены всегда BSL). Не перетираем types-запись
@@ -1518,6 +1729,11 @@ public class TypeRegistry {
     types.put(ref, new ConfigurationType(ref));
     addAlias(qualifiedName, ref);
     registerFileType(ref, FileType.BSL);
+    var recorder = activeFormRecorder.get();
+    if (recorder != null) {
+      recorder.recordType(ref);
+      recorder.recordAlias(qualifiedName);
+    }
     return ref;
   }
 
@@ -1527,6 +1743,10 @@ public class TypeRegistry {
    */
   public void registerConfigurationTypeAlias(String alias, TypeRef ref) {
     addAlias(alias, ref);
+    var recorder = activeFormRecorder.get();
+    if (recorder != null) {
+      recorder.recordAlias(alias);
+    }
   }
 
   /**
@@ -1805,7 +2025,17 @@ public class TypeRegistry {
     var bn = displayNames.get(ref);
     if (bn == null) {
       var canonical = aliasIndex.get(new NameKey(ref.qualifiedName()));
-      if (canonical != null) {
+      if (canonical == null && ref.kind() == TypeKind.CONFIGURATION) {
+        var formLoader = lazyFormLoader;
+        if (formLoader != null) {
+          formLoader.accept(ref.qualifiedName());
+          bn = displayNames.get(ref);
+          if (bn == null) {
+            canonical = aliasIndex.get(new NameKey(ref.qualifiedName()));
+          }
+        }
+      }
+      if (bn == null && canonical != null) {
         bn = displayNames.get(canonical);
       }
     }
@@ -1944,7 +2174,15 @@ public class TypeRegistry {
    * @return базовый тип; пусто, если тип открытой структурой не помечен.
    */
   public Optional<TypeRef> openStructureBase(TypeRef ref) {
-    return Optional.ofNullable(openStructures.get(ref));
+    var base = openStructures.get(ref);
+    if (base == null && ref.kind() == TypeKind.CONFIGURATION && !types.containsKey(ref)) {
+      var formLoader = lazyFormLoader;
+      if (formLoader != null) {
+        formLoader.accept(ref.qualifiedName());
+        base = openStructures.get(ref);
+      }
+    }
+    return Optional.ofNullable(base);
   }
 
   /** {@code true}, если у типа разрешён индексатор {@code [...]} в данном языке файла. */

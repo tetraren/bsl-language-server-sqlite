@@ -22,6 +22,7 @@
 package com.github._1c_syntax.bsl.languageserver.types.registry;
 
 import com.github._1c_syntax.bsl.languageserver.context.DocumentContext;
+import com.github._1c_syntax.bsl.languageserver.context.MdoRefBuilder;
 import com.github._1c_syntax.bsl.languageserver.infrastructure.WorkspaceScope;
 import com.github._1c_syntax.bsl.languageserver.context.FileType;
 import com.github._1c_syntax.bsl.languageserver.types.model.MemberKind;
@@ -30,7 +31,6 @@ import com.github._1c_syntax.bsl.languageserver.types.model.TypeSet;
 import com.github._1c_syntax.bsl.mdo.Form;
 import com.github._1c_syntax.bsl.mdo.FormOwner;
 import com.github._1c_syntax.bsl.mdo.support.DefaultFormKind;
-import com.github._1c_syntax.bsl.types.MdoReference;
 import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Component;
@@ -242,8 +242,8 @@ public class FormByNameResolver {
   }
 
   private static Optional<FormOwner> findFormOwner(DocumentContext documentContext, String ownerName) {
-    return MdoReference.find(ownerName)
-      .flatMap(ref -> documentContext.getServerContext().getConfiguration().findChild(ref))
+    return MdoRefBuilder.parseMetadataReference(ownerName)
+      .flatMap(documentContext.getServerContext()::findMetadata)
       .filter(FormOwner.class::isInstance)
       .map(FormOwner.class::cast);
   }

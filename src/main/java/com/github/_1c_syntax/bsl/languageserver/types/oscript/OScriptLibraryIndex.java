@@ -21,6 +21,8 @@
  */
 package com.github._1c_syntax.bsl.languageserver.types.oscript;
 
+import com.github._1c_syntax.bsl.languageserver.utils.WorkspaceInput;
+
 import com.github._1c_syntax.bsl.languageserver.context.DocumentContext;
 import com.github._1c_syntax.bsl.languageserver.context.OScriptModuleTypeResolver;
 import com.github._1c_syntax.bsl.languageserver.context.ServerContext;
@@ -37,6 +39,8 @@ import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
+import com.github._1c_syntax.bsl.languageserver.references.model.ReferenceDatabase;
 import java.net.URI;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
@@ -118,7 +122,7 @@ public class OScriptLibraryIndex {
   public void handleWorkspaceAdded(WorkspaceAddedEvent event) {
     var workspaceUri = event.getWorkspaceUri();
     var serverContext = serverContextProvider.getServerContextUnsafe(workspaceUri).orElse(null);
-    if (serverContext == null) {
+    if (serverContext == null || serverContext.isPersistentCacheEnabled()) {
       return;
     }
     try {
@@ -136,12 +140,20 @@ public class OScriptLibraryIndex {
    *         {@code EventPublisherAspect}).
    */
   public List<Path> reindex(ServerContext serverContext) {
+    return reindex(serverContext, null);
+  }
+
+  public List<Path> reindex(ServerContext serverContext, @Nullable Path rootWithoutLibraries) {
     oScriptModuleTypeResolver.clear();
     entriesByUri.clear();
     entriesByName.clear();
 
     // Единый обход дерева: и lib.config-манифесты, и convention/flat-библиотеки.
-    var discovery = oScriptLibraryScanner.scan(serverContext);
+    long started = System.nanoTime();
+    var discovery = rootWithoutLibraries == null ? oScriptLibraryScanner.scan(serverContext)
+      : oScriptLibraryScanner.scan(serverContext, rootWithoutLibraries);
+    LOGGER.info("Discovered {} OneScript manifests and {} conventional libraries in {} ms",
+      discovery.libConfigs().size(), discovery.conventionalLibraries().size(), (System.nanoTime() - started) / 1_000_000);
 
     var configs = discovery.libConfigs();
     if (!configs.isEmpty()) {
@@ -163,8 +175,33 @@ public class OScriptLibraryIndex {
       LOGGER.debug("No OneScript libraries discovered for workspace");
     }
 
+    var database = serverContext.getReferenceDatabase();
+    if (database != null) {
+      var entries = entriesByUri.values().stream().flatMap(Collection::stream)
+        .map(e -> new ReferenceDatabase.Library(e, e.equals(entriesByName.get(nameKey(e.qualifiedName())))))
+        .toList();
+      database.saveCatalog(new ReferenceDatabase.Catalog(entries, configs));
+    }
     return configs;
   }
+
+  public void restoreCatalog(ServerContext server, ReferenceDatabase database) {
+    var catalog = database.catalog();
+    for (var item : catalog.entries()) {
+      var entry = item.entry();
+      oScriptModuleTypeResolver.register(entry.uri(), entry.kind() == EntryKind.CLASS
+        ? ModuleType.OScriptClass : ModuleType.OScriptModule);
+      entriesByUri.computeIfAbsent(entry.uri(), ignored -> new java.util.concurrent.CopyOnWriteArrayList<>()).add(entry);
+      if (item.winner()) {
+        entriesByName.put(nameKey(entry.qualifiedName()), entry);
+      }
+    }
+    events.publishEvent(new com.github._1c_syntax.bsl.languageserver.types.oscript.events.OScriptLibraryIndexedEvent(
+      this, server, catalog.configs()));
+  }
+
+  @org.springframework.beans.factory.annotation.Autowired
+  private org.springframework.context.ApplicationEventPublisher events;
 
   @EventListener
   public void handleDocumentRemoved(ServerContextDocumentRemovedEvent event) {
@@ -298,12 +335,15 @@ public class OScriptLibraryIndex {
     }
     var libOrigin = libOriginOf(libRoot);
     var manifest = libConfigParser.parse(libConfigPath);
+    var scope = WorkspaceInput.forWorkspace(serverContext.getWorkspaceUri());
     for (var module : manifest.modules()) {
-      var osFile = libRoot.resolve(module.file()).toAbsolutePath().normalize();
+      var osFile = scope == null ? libRoot.resolve(module.file()).toAbsolutePath().normalize()
+        : scope.resolve(libRoot, Path.of(module.file()));
       registerEntry(module.name(), osFile, EntryKind.MODULE, serverContext, libOrigin);
     }
     for (var klass : manifest.classes()) {
-      var osFile = libRoot.resolve(klass.file()).toAbsolutePath().normalize();
+      var osFile = scope == null ? libRoot.resolve(klass.file()).toAbsolutePath().normalize()
+        : scope.resolve(libRoot, Path.of(klass.file()));
       registerEntry(klass.name(), osFile, EntryKind.CLASS, serverContext, libOrigin);
     }
     collectImplicitEntries(libRoot, libOrigin, serverContext);
@@ -331,12 +371,13 @@ public class OScriptLibraryIndex {
    * workspace'а).
    */
   private void collectImplicitEntries(Path libRoot, @Nullable String libOrigin, ServerContext serverContext) {
-    if (libRoot == null || !Files.isDirectory(libRoot)) {
+    var scope = WorkspaceInput.forWorkspace(serverContext.getWorkspaceUri());
+    if (libRoot == null || !(scope == null ? Files.isDirectory(libRoot) : scope.isDirectory(libRoot))) {
       return;
     }
     var rootAbs = libRoot.toAbsolutePath().normalize();
     try {
-      Files.walkFileTree(rootAbs, Set.of(), IMPLICIT_SCAN_MAX_DEPTH, new SimpleFileVisitor<>() {
+      var visitor = new SimpleFileVisitor<Path>() {
         @Override
         public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
           if (dir.equals(rootAbs)) {
@@ -369,7 +410,7 @@ public class OScriptLibraryIndex {
             return FileVisitResult.CONTINUE;
           }
           var normalized = file.toAbsolutePath().normalize();
-          var uri = Absolute.uri(normalized.toUri());
+          var uri = scope == null ? Absolute.uri(normalized.toUri()) : normalized.toUri();
           if (entriesByUri.containsKey(uri)) {
             return FileVisitResult.CONTINUE;
           }
@@ -383,8 +424,16 @@ public class OScriptLibraryIndex {
           LOGGER.debug("Skipping unreadable path during implicit library scan: {}", file, exc);
           return FileVisitResult.CONTINUE;
         }
-      });
+      };
+      if (scope == null) {
+        Files.walkFileTree(rootAbs, Set.of(), IMPLICIT_SCAN_MAX_DEPTH, visitor);
+      } else {
+        scope.walk(rootAbs, IMPLICIT_SCAN_MAX_DEPTH, visitor);
+      }
     } catch (IOException e) {
+      if (scope != null) {
+        throw new UncheckedIOException(e);
+      }
       LOGGER.warn("Failed implicit library scan under {}", rootAbs, e);
     }
   }
@@ -405,7 +454,11 @@ public class OScriptLibraryIndex {
     // исходном коде (см. nameKey). qualifiedName в этом виде попадёт и в
     // OScriptModuleMembersProvider → TypeRegistry, и в completion-метки.
     var qualifiedName = Normalizer.normalize(rawQualifiedName, Normalizer.Form.NFC);
-    var uri = Absolute.uri(osFile.toUri());
+    var scope = WorkspaceInput.forWorkspace(serverContext.getWorkspaceUri());
+    if (scope != null && !scope.isRegularFile(osFile)) {
+      return;
+    }
+    var uri = scope == null ? Absolute.uri(osFile.toUri()) : osFile.toUri();
     var moduleType = kind == EntryKind.CLASS ? ModuleType.OScriptClass : ModuleType.OScriptModule;
     // Сначала сообщаем резолверу тип модуля — это нужно, чтобы при первом
     // событии DocumentContextContentChangedEvent документ уже знал свой
@@ -441,6 +494,9 @@ public class OScriptLibraryIndex {
       // SymbolTree сохраняется в DocumentContext (clearSecondaryData его не трогает) и доступен
       // последующим collectMembers/collectConstructors. Без этого на больших oscript_modules
       // (десятки/сотни файлов на rebuild) JVM удерживает все токенизаторы и тесты падают по OOM.
+      if (serverContext.getReferenceDatabase() != null && !serverContext.isDocumentOpened(dc)) {
+        dc.freezeComputedData();
+      }
       serverContext.tryClearDocument(dc);
     } catch (RuntimeException e) {
       LOGGER.warn("Failed to load oscript library file: {}", osFile, e);

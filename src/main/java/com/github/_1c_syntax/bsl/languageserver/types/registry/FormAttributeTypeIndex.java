@@ -29,6 +29,8 @@ import org.springframework.stereotype.Component;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Consumer;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Типы реквизитов формы <b>так, как они объявлены в {@code Form.xml}</b>: реквизит
@@ -50,6 +52,15 @@ public class FormAttributeTypeIndex {
 
   /** {@code тип формы → (имя реквизита в нижнем регистре → объявленный тип)}. */
   private final Map<TypeRef, Map<String, TypeSet>> byForm = new ConcurrentHashMap<>();
+  private volatile @Nullable Consumer<TypeRef> lazyLoader;
+
+  void useLazyLoader(Consumer<TypeRef> loader) {
+    lazyLoader = loader;
+  }
+
+  void unregister(TypeRef formRef) {
+    byForm.remove(formRef);
+  }
 
   /**
    * Запоминает объявленные типы реквизитов одной формы.
@@ -75,7 +86,16 @@ public class FormAttributeTypeIndex {
    *     именем у неё нет.
    */
   public TypeSet declaredType(TypeRef formRef, String attributeName) {
-    return byForm.getOrDefault(formRef, Map.of())
-      .getOrDefault(attributeName.toLowerCase(Locale.ROOT), TypeSet.EMPTY);
+    var declared = byForm.get(formRef);
+    if (declared == null) {
+      var loader = lazyLoader;
+      if (loader != null) {
+        loader.accept(formRef);
+        declared = byForm.get(formRef);
+      }
+    }
+    return declared == null
+      ? TypeSet.EMPTY
+      : declared.getOrDefault(attributeName.toLowerCase(Locale.ROOT), TypeSet.EMPTY);
   }
 }

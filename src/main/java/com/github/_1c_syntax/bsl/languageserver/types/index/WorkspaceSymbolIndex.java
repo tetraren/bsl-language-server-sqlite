@@ -24,6 +24,7 @@ package com.github._1c_syntax.bsl.languageserver.types.index;
 import com.github._1c_syntax.bsl.languageserver.configuration.Language;
 import com.github._1c_syntax.bsl.languageserver.context.DocumentContext;
 import com.github._1c_syntax.bsl.languageserver.context.ServerContext;
+import com.github._1c_syntax.bsl.languageserver.context.ServerContextProvider;
 import com.github._1c_syntax.bsl.languageserver.context.events.DocumentContextConfigurationBindingChangedEvent;
 import com.github._1c_syntax.bsl.languageserver.context.events.DocumentContextContentChangedEvent;
 import com.github._1c_syntax.bsl.languageserver.context.events.ServerContextDocumentClearedEvent;
@@ -43,6 +44,8 @@ import org.apache.commons.collections4.trie.PatriciaTrie;
 import org.apache.commons.lang3.StringUtils;
 import org.eclipse.lsp4j.jsonrpc.CancelChecker;
 import org.springframework.context.event.EventListener;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import java.net.URI;
@@ -136,6 +139,12 @@ public class WorkspaceSymbolIndex extends AbstractDocumentLifecycleClearableInde
    * непрерывная подстрока и подпоследовательность со скорингом позиции.
    */
   private final FuzzyMatcher fuzzyMatcher;
+
+  @Autowired(required = false)
+  private ServerContextProvider serverContextProvider;
+
+  @Value("${bsl.index.enabled:false}")
+  private boolean persistentIndexEnabled;
 
   /**
    * Частота проверки отмены запроса (раз в N просмотренных записей).
@@ -416,6 +425,11 @@ public class WorkspaceSymbolIndex extends AbstractDocumentLifecycleClearableInde
   public List<Entry> search(String query, CancelChecker cancelChecker) {
     cancelChecker.checkCanceled();
 
+    var temporary = diskSnapshot(query, cancelChecker, false);
+    if (temporary != null) {
+      return temporary.search(query, cancelChecker);
+    }
+
     var lowerQuery = query.toLowerCase(Locale.ENGLISH);
 
     lock.readLock().lock();
@@ -492,6 +506,12 @@ public class WorkspaceSymbolIndex extends AbstractDocumentLifecycleClearableInde
    */
   public List<Entry> searchFuzzyTail(String query, Collection<Entry> exclude, CancelChecker cancelChecker) {
     cancelChecker.checkCanceled();
+
+    var temporary = diskSnapshot(query, cancelChecker, true);
+    if (temporary != null) {
+      // Disk entries are reconstituted separately for the fast and fuzzy requests.
+      return temporary.searchFuzzyTail(query, new HashSet<>(exclude), cancelChecker);
+    }
 
     var lowerQuery = query.toLowerCase(Locale.ENGLISH);
     if (lowerQuery.isEmpty()) {
@@ -770,6 +790,12 @@ public class WorkspaceSymbolIndex extends AbstractDocumentLifecycleClearableInde
   private void index(DocumentContext documentContext) {
     var uri = documentContext.getUri();
 
+    var server = documentContext.getServerContext();
+    if (server != null && server.getReferenceDatabase() != null) {
+      clear(uri);
+      return;
+    }
+
     var scriptVariant = scriptVariantOf(documentContext);
     var collected = new ArrayList<Entry>();
     for (var symbol : documentContext.getSymbolTree().getChildrenFlat()) {
@@ -813,6 +839,67 @@ public class WorkspaceSymbolIndex extends AbstractDocumentLifecycleClearableInde
       }
     } finally {
       lock.writeLock().unlock();
+    }
+  }
+
+  /** Builds a request-local trie, leaving no disk workspace entries in the singleton index. */
+  private WorkspaceSymbolIndex diskSnapshot(String query, CancelChecker cancelChecker, boolean fuzzy) {
+    var provider = serverContextProvider;
+    if (!persistentIndexEnabled || provider == null) {
+      return null;
+    }
+    var diskContexts = provider.getAllContexts().values().stream()
+      .filter(context -> context.getReferenceDatabase() != null).toList();
+    if (diskContexts.isEmpty()) {
+      return null;
+    }
+    var lowerQuery = query.toLowerCase(Locale.ENGLISH);
+    var first = lowerQuery.isEmpty() ? "" : lowerQuery.substring(0, lowerQuery.offsetByCodePoints(0, 1));
+    var fragment = first;
+    if (!fuzzy) {
+      var fragments = queryFragments(query);
+      if (!fragments.isEmpty()) {
+        var value = fragments.get(0);
+        fragment = value.substring(0, value.offsetByCodePoints(0, 1));
+      }
+    }
+    var result = new WorkspaceSymbolIndex(fuzzyMatcher, lowerCaseNames);
+    var progress = new ScanProgress(cancelChecker);
+    List<Entry> memory;
+    if (fuzzy) {
+      memory = snapshotEntries();
+    } else {
+      lock.readLock().lock();
+      try {
+        memory = lowerQuery.isEmpty() ? collectAll(cancelChecker) : searchMatching(query, lowerQuery, cancelChecker);
+      } finally {
+        lock.readLock().unlock();
+      }
+    }
+    for (var entry : memory) {
+      progress.advance();
+      if (diskContexts.stream().noneMatch(context -> context.getDocuments().containsKey(entry.uri()))) {
+        result.addSnapshotEntry(entry);
+      }
+    }
+    for (var context : diskContexts) {
+      cancelChecker.checkCanceled();
+      var database = context.getReferenceDatabase();
+      if (database == null) {
+        continue;
+      }
+      for (var entry : database.workspaceSymbols(first, fragment, cancelChecker)) {
+        progress.advance();
+        result.addSnapshotEntry(entry);
+      }
+    }
+    return result;
+  }
+
+  private void addSnapshotEntry(Entry entry) {
+    indexedByUri.computeIfAbsent(entry.uri(), ignored -> new ArrayList<>()).add(entry);
+    for (var key : keysOf(entry.name(), entry.lowerName())) {
+      trie.computeIfAbsent(key, ignored -> new ArrayList<>()).add(entry);
     }
   }
 

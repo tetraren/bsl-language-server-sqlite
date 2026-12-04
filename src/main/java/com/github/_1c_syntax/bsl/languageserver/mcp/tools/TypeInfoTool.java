@@ -29,8 +29,11 @@ import com.github._1c_syntax.bsl.languageserver.mcp.dto.ApiMetadataDto;
 import com.github._1c_syntax.bsl.languageserver.mcp.dto.TypeMemberDto;
 import com.github._1c_syntax.bsl.languageserver.mcp.dto.TypeSignatureDto;
 import com.github._1c_syntax.bsl.languageserver.types.TypeService;
+import com.github._1c_syntax.bsl.languageserver.types.DocumentTypeSnapshot;
+import com.github._1c_syntax.bsl.languageserver.types.MetadataCatalogSnapshot;
 import com.github._1c_syntax.bsl.languageserver.types.model.MemberDescriptor;
 import com.github._1c_syntax.bsl.languageserver.types.model.MemberKind;
+import com.github._1c_syntax.bsl.languageserver.types.model.TypeDetails;
 import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.Nullable;
 import org.springframework.ai.mcp.annotation.McpTool;
@@ -62,6 +65,8 @@ public class TypeInfoTool {
 
   private final McpWorkspaceResolver workspaceResolver;
   private final TypeService typeService;
+  private final DocumentTypeSnapshot snapshotTypes;
+  private final MetadataCatalogSnapshot metadataCatalog;
 
   /**
    * Описание типа.
@@ -119,45 +124,53 @@ public class TypeInfoTool {
     @Nullable Language language
   ) {
     var effectiveLanguage = language == null ? Language.RU : language;
-    try (var ignored = WorkspaceContextHolder.forUri(
-      workspaceResolver.resolveWorkspaceFolderUri(workspaceFolder))) {
-      var typeRef = typeService.resolve(typeName, fileType)
-        .orElseThrow(() -> new IllegalArgumentException("Type is not found: " + typeName));
+    var workspace = workspaceResolver.registeredContext(workspaceFolder);
+    try (var ignored = WorkspaceContextHolder.forUri(workspace.getWorkspaceUri())) {
+      var cached = snapshotTypes.find(workspace, typeName, fileType)
+        .or(() -> metadataCatalog.find(workspace, typeName, fileType)).orElse(null);
+      if (cached != null) {
+        var details = cached.details();
+        if (details == null) {
+          throw unknownType(typeName);
+        }
+        return toResult(details, effectiveLanguage);
+      }
 
-      var members = typeService.getMembers(typeRef, fileType, effectiveLanguage);
-      var properties = membersOfKind(members, MemberKind.PROPERTY, effectiveLanguage);
-      var methods = membersOfKind(members, MemberKind.METHOD, effectiveLanguage);
-      var events = membersOfKind(members, MemberKind.EVENT, effectiveLanguage);
-
-      var constructors = typeService.getConstructors(typeRef, fileType).stream()
-        .map(signature -> TypeSignatureDto.from(signature, effectiveLanguage))
-        .toList();
-
-      var description = typeService.getDescription(typeRef, effectiveLanguage, fileType);
-      var definedAt = typeService.definingUri(typeRef).map(URI::toString).orElse(null);
-      var metadata = Optional.of(typeService.getTypeMetadata(typeRef, fileType))
-        .map(typeMetadata -> ApiMetadataDto.from(typeMetadata, effectiveLanguage))
-        .filter(dto -> !dto.isEmpty())
-        .orElse(null);
-      return new Result(
-        typeRef.qualifiedName(),
-        typeRef.kind().name(),
-        description == null || description.isBlank() ? null : description,
-        properties,
-        methods,
-        events,
-        constructors,
-        definedAt,
-        metadata
-      );
+      workspace.prepareTypeServices(fileType);
+      var typeRef = typeService.resolve(typeName, fileType).orElse(null);
+      if (typeRef == null) {
+        snapshotTypes.rememberMissing(workspace, typeName, fileType);
+        throw unknownType(typeName);
+      }
+      return toResult(typeService.typeDetails(typeRef, fileType), effectiveLanguage);
     }
+  }
+
+  private static IllegalArgumentException unknownType(String name) {
+    return new IllegalArgumentException("Type is not found: " + name);
+  }
+
+  private static Result toResult(TypeDetails details, Language language) {
+    var description = details.description().forLanguage(language);
+    var metadata = ApiMetadataDto.from(details.metadata(), language);
+    return new Result(
+      details.ref().qualifiedName(),
+      details.ref().kind().name(),
+      description.isBlank() ? null : description,
+      membersOfKind(details.members(), MemberKind.PROPERTY, language),
+      membersOfKind(details.members(), MemberKind.METHOD, language),
+      membersOfKind(details.members(), MemberKind.EVENT, language),
+      details.constructors().stream().map(signature -> TypeSignatureDto.from(signature, language)).toList(),
+      Optional.ofNullable(details.definingUri()).map(URI::toString).orElse(null),
+      metadata.isEmpty() ? null : metadata
+    );
   }
 
   private static List<TypeMemberDto> membersOfKind(
     Collection<MemberDescriptor> members, MemberKind kind, Language language
   ) {
     return members.stream()
-      .filter(member -> !member.generic() && member.kind() == kind)
+      .filter(member -> !member.generic() && member.kind() == kind && member.appliesTo(language))
       .map(member -> TypeMemberDto.from(member, language))
       .sorted(BY_NAME)
       .toList();

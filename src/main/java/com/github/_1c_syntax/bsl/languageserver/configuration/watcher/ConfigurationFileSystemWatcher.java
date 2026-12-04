@@ -21,6 +21,8 @@
  */
 package com.github._1c_syntax.bsl.languageserver.configuration.watcher;
 
+import com.github._1c_syntax.bsl.languageserver.utils.WorkspaceInput;
+
 import com.github._1c_syntax.bsl.languageserver.configuration.GlobalLanguageServerConfiguration;
 import com.github._1c_syntax.bsl.languageserver.configuration.LanguageServerConfiguration;
 import com.github._1c_syntax.bsl.languageserver.configuration.events.GlobalLanguageServerConfigurationChangedEvent;
@@ -187,6 +189,9 @@ public class ConfigurationFileSystemWatcher {
   @Synchronized
   public void handleWorkspaceAdded(WorkspaceAddedEvent event) {
     var workspaceUri = event.getWorkspaceUri();
+    if (WorkspaceInput.forWorkspace(workspaceUri) != null) {
+      return;
+    }
     // workspace-контекст выставлен на время рассылки события, поэтому прокси резолвится в
     // конфигурацию именно этого workspace; чтение в watch() тоже идёт под WorkspaceContextHolder.run.
     LOGGER.debug("Workspace added, registering config watcher: {}", workspaceUri);

@@ -34,8 +34,10 @@ import com.github._1c_syntax.bsl.languageserver.context.computer.SymbolTreeCompu
 import com.github._1c_syntax.bsl.languageserver.context.symbol.EventHandlerClassifier;
 import com.github._1c_syntax.bsl.languageserver.context.symbol.MethodSymbol;
 import com.github._1c_syntax.bsl.languageserver.context.symbol.SelfMemberClassifier;
+import com.github._1c_syntax.bsl.languageserver.context.symbol.SourceDefinedSymbol;
 import com.github._1c_syntax.bsl.languageserver.context.symbol.SymbolTree;
 import com.github._1c_syntax.bsl.languageserver.utils.Trees;
+import com.github._1c_syntax.bsl.languageserver.utils.WorkspaceInput;
 import com.github._1c_syntax.bsl.mdo.MD;
 import com.github._1c_syntax.bsl.parser.BSLLexer;
 import com.github._1c_syntax.bsl.parser.BSLParser;
@@ -44,6 +46,11 @@ import com.github._1c_syntax.bsl.parser.SDBLTokenizer;
 import com.github._1c_syntax.bsl.support.SupportVariant;
 import com.github._1c_syntax.bsl.types.ModuleType;
 import com.github._1c_syntax.utils.Lazy;
+import jdk.jfr.Category;
+import jdk.jfr.Event;
+import jdk.jfr.Label;
+import jdk.jfr.Name;
+import jdk.jfr.StackTrace;
 import lombok.EqualsAndHashCode;
 import lombok.Getter;
 import lombok.Locked;
@@ -53,6 +60,8 @@ import org.antlr.v4.runtime.Token;
 import org.apache.commons.io.FilenameUtils;
 import org.eclipse.lsp4j.Diagnostic;
 import org.eclipse.lsp4j.Position;
+import org.eclipse.lsp4j.SymbolKind;
+import com.github._1c_syntax.bsl.languageserver.references.model.ManagedSnapshotDelta;
 import org.eclipse.lsp4j.Range;
 import org.jspecify.annotations.Nullable;
 import org.springframework.beans.factory.ObjectProvider;
@@ -66,6 +75,8 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.FileTime;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
@@ -73,9 +84,12 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Function;
 import java.util.regex.Pattern;
 
 import static org.antlr.v4.runtime.Token.DEFAULT_CHANNEL;
@@ -102,7 +116,7 @@ public class DocumentContext implements Comparable<DocumentContext> {
   private final URI uri;
 
   @Nullable
-  private String content;
+  private volatile String content;
 
   /**
    * Отпечаток последнего разобранного содержимого; {@code null}, пока документ не
@@ -111,6 +125,10 @@ public class DocumentContext implements Comparable<DocumentContext> {
    * от настоящей правки.
    */
   private byte @Nullable [] contentFingerprint;
+
+  @Getter
+  private byte @Nullable [] managedSourceDigest;
+  private volatile @Nullable SourceRevision sourceRevision;
 
   /**
    * Отличалось ли содержимое, с которым документ разобран последний раз, от того,
@@ -149,7 +167,24 @@ public class DocumentContext implements Comparable<DocumentContext> {
   @Nullable
   private BSLTokenizer tokenizer;
 
-  private final AtomicReference<SymbolTree> symbolTree = new AtomicReference<>(SymbolTreeComputer.empty(this));
+  @Getter
+  private volatile boolean snapshotDeferred;
+  private volatile java.lang.ref.WeakReference<SymbolTree> snapshotTree;
+  private volatile @Nullable RestoredContent restoredContent;
+
+  private final AtomicReference<@Nullable SymbolTree> symbolTree = new AtomicReference<>();
+  private static final ThreadLocal<java.util.Set<URI>> loadingSymbolTrees =
+    ThreadLocal.withInitial(java.util.HashSet::new);
+
+  private SymbolTree currentTree() {
+    var current = symbolTree.get();
+    if (current != null) {
+      return current;
+    }
+    var empty = SymbolTreeComputer.empty(this);
+    var installed = symbolTree.compareAndExchange(null, empty);
+    return installed == null ? empty : installed;
+  }
 
   @Getter
   private final FileType fileType;
@@ -190,9 +225,230 @@ public class DocumentContext implements Comparable<DocumentContext> {
     return context;
   }
 
-  @Locked("computeLock")
+  public boolean hasSnapshotContent() {
+    var restored = restoredContent;
+    return restored == null ? tokenizer != null : restored.syntax != null;
+  }
+
+  public boolean retainsSnapshotContent() {
+    return restoredContent != null;
+  }
+
+  public boolean hasPersistentIndex() {
+    return context.getReferenceDatabase() != null;
+  }
+
+  public byte[] getContentFingerprint() {
+    return java.util.Objects.requireNonNull(contentFingerprint).clone();
+  }
+
+  void restoreSnapshot(byte[] fingerprint) {
+    contentFingerprint = fingerprint;
+    sourceRevision = new SourceRevision(this, fingerprint);
+    snapshotDeferred = true;
+    restoredContent = new RestoredContent(fingerprint);
+    freezeComputedData();
+  }
+
+  boolean matchesFingerprint(byte[] fingerprint) {
+    return Arrays.equals(contentFingerprint, fingerprint);
+  }
+
+  /**
+   * The canonical revision that a cached member may refer to. A temporary parse can only
+   * supply a member of that revision when its content matches the registered document.
+   */
+  public @Nullable SourceRevision memberSourceRevision() {
+    if (!hasPersistentIndex()) {
+      return null;
+    }
+    var canonical = context.getDocumentNoLock(uri);
+    var revision = canonical == null ? null : canonical.sourceRevision;
+    return revision != null && matchesFingerprint(revision.fingerprint) ? revision : null;
+  }
+
+  public static final class SourceRevision {
+    private final java.lang.ref.WeakReference<DocumentContext> owner;
+    private final URI uri;
+    private final byte[] fingerprint;
+
+    private SourceRevision(DocumentContext document, byte[] fingerprint) {
+      owner = new java.lang.ref.WeakReference<>(document);
+      uri = document.uri;
+      this.fingerprint = fingerprint;
+    }
+
+    public @Nullable SourceDefinedSymbol resolve(
+      @Nullable SourceDefinedSymbol known, String name, SymbolKind kind, int line, int column
+    ) {
+      var document = owner.get();
+      if (document == null || !isCurrent(document)) {
+        return null;
+      }
+      boolean open = document.context.isDocumentOpened(document);
+      if (known != null && !open) {
+        return known;
+      }
+      try {
+        var tree = open ? document.getSymbolTreeNoLock() : document.getSymbolTree(fingerprint);
+        var symbol = tree.findSymbolBySelectionRange(new Position(line, column))
+          .filter(candidate -> candidate.getSymbolKind() == kind && candidate.getName().equals(name))
+          .orElse(null);
+        return isCurrent(document) ? symbol : null;
+      } catch (DocumentContentUnavailableException | java.io.UncheckedIOException unavailable) {
+        return null;
+      }
+    }
+
+    private boolean isCurrent(DocumentContext document) {
+      return document.sourceRevision == this && document.context.getDocumentNoLock(uri) == document;
+    }
+  }
+
+  boolean attachSnapshotBuffer(String text, int editorVersion) {
+    if (!snapshotDeferred || content != null || !matchesFingerprint(contentFingerprint(text))) {
+      return false;
+    }
+    var restored = restoredContent;
+    if (restored != null) {
+      restored.seedText(text);
+    }
+    content = text;
+    version = editorVersion;
+    return true;
+  }
+
+  boolean closeUnchangedSnapshotBuffer() {
+    if (content == null || !isUnchangedSnapshotFile()) {
+      return false;
+    }
+    if (retainsSnapshotContent()) {
+      content = null;
+    } else {
+      clearSecondaryData();
+    }
+    version = 0;
+    return true;
+  }
+
+  public boolean isUnchangedSnapshotFile() {
+    if (!snapshotDeferred) {
+      return false;
+    }
+    try {
+      var restored = restoredContent;
+      if (restored != null) {
+        restored.verifyDisk();
+        return true;
+      }
+      return matchesFingerprint(contentFingerprint(readSourceFile()));
+    } catch (IOException | IllegalArgumentException | DocumentContentUnavailableException failure) {
+      return false;
+    }
+  }
+
   public SymbolTree getSymbolTree() {
-    return symbolTree.get();
+    return getSymbolTree(null);
+  }
+
+  private SymbolTree getSymbolTree(byte @Nullable [] fingerprint) {
+    var restored = restoredContent;
+    if (restored != null) {
+      return restored.tree(true);
+    }
+    if (snapshotDeferred) {
+      var weak = snapshotTree;
+      var known = weak == null ? null : weak.get();
+      if (known != null) {
+        return known;
+      }
+      var loading = loadingSymbolTrees.get();
+      if (!loading.add(uri)) {
+        return currentTree();
+      }
+      try {
+        var tree = withSnapshotContent(document -> {
+          if (fingerprint != null && !document.matchesFingerprint(fingerprint)) {
+            throw new DocumentContentUnavailableException(uri);
+          }
+          return document.getSymbolTree();
+        });
+        if (snapshotDeferred) {
+          snapshotTree = new java.lang.ref.WeakReference<>(tree);
+          return tree;
+        }
+      } finally {
+        loading.remove(uri);
+        if (loading.isEmpty()) {
+          loadingSymbolTrees.remove();
+        }
+      }
+    }
+    computeLock.lock();
+    try {
+      return currentTree();
+    } finally {
+      computeLock.unlock();
+    }
+  }
+
+  /** Access the indexed revision without changing the editor state. */
+  public <T> T withSnapshotContent(Function<DocumentContext, T> action) {
+    if (retainsSnapshotContent()) {
+      return withRestoredContent(action);
+    }
+    context.prepareDocumentServices(uri);
+    var document = context.detachedDocument(uri);
+    try {
+      var parse = new DetachedDocumentParseEvent();
+      boolean recording = parse.isEnabled();
+      if (recording) {
+        parse.begin();
+      }
+      var text = content;
+      if (text == null) {
+        text = readSourceFile();
+      }
+      document.applyContent(text, 0, false);
+      if (recording) {
+        parse.uri = uri.toString();
+        parse.commit();
+      }
+      return action.apply(document);
+    } catch (IOException failure) {
+      throw new java.io.UncheckedIOException(failure);
+    } finally {
+      context.releaseDetachedDocument(document);
+    }
+  }
+
+  @Name("bsl.DetachedDocumentParse")
+  @Label("Read and parse a released document")
+  @Category("BSL Language Server")
+  @StackTrace(false)
+  private static final class DetachedDocumentParseEvent extends Event {
+    @Label("Document URI")
+    String uri;
+  }
+
+  <T> T withRestoredContent(Function<DocumentContext, T> action) {
+    var restored = restoredContent;
+    if (restored == null || context.getDocumentNoLock(uri) != this) {
+      throw new DocumentContentUnavailableException(uri);
+    }
+    restored.verifyBackingFile();
+    restored.syntax();
+    restored.tree(true);
+    var result = action.apply(this);
+    restored.checkCurrent();
+    if (context.getDocumentNoLock(uri) != this) {
+      throw new DocumentContentUnavailableException(uri);
+    }
+    return result;
+  }
+
+  void releaseRestoredContent() {
+    restoredContent = null;
   }
 
   /**
@@ -206,7 +462,11 @@ public class DocumentContext implements Comparable<DocumentContext> {
    * @return последнее построенное дерево символов.
    */
   public SymbolTree getSymbolTreeNoLock() {
-    return symbolTree.get();
+    var restored = restoredContent;
+    if (restored != null) {
+      return restored.tree(false);
+    }
+    return snapshotDeferred ? getSymbolTree() : currentTree();
   }
 
   /**
@@ -215,8 +475,13 @@ public class DocumentContext implements Comparable<DocumentContext> {
    * @return текст документа.
    * @throws DocumentContentUnavailableException если текста у документа нет.
    */
-  @Locked("computeLock")
   public String getContent() {
+    var restored = restoredContent;
+    return restored == null ? getLoadedContent() : restored.text();
+  }
+
+  @Locked("computeLock")
+  private String getLoadedContent() {
     if (content == null) {
       throw new DocumentContentUnavailableException(uri);
     }
@@ -240,9 +505,8 @@ public class DocumentContext implements Comparable<DocumentContext> {
    * @return дерево разбора документа.
    * @throws DocumentContentUnavailableException если текста у документа нет.
    */
-  @Locked("computeLock")
   public BSLParser.FileContext getAst() {
-    return requireTokenizer().getAst();
+    return withTokenizer(BSLTokenizer::getAst);
   }
 
   /**
@@ -251,9 +515,8 @@ public class DocumentContext implements Comparable<DocumentContext> {
    * @return токены документа.
    * @throws DocumentContentUnavailableException если текста у документа нет.
    */
-  @Locked("computeLock")
   public List<Token> getTokens() {
-    return requireTokenizer().getTokens();
+    return withTokenizer(BSLTokenizer::getTokens);
   }
 
   public List<Token> getTokensFromDefaultChannel() {
@@ -268,10 +531,12 @@ public class DocumentContext implements Comparable<DocumentContext> {
 
   @Locked("computeLock")
   public String getText(Range range) {
+    return getText(getContentList(), range);
+  }
+
+  public static String getText(String[] contentListUnboxed, Range range) {
     Position start = range.getStart();
     Position end = range.getEnd();
-
-    String[] contentListUnboxed = getContentList();
 
     if (start.getLine() > contentListUnboxed.length || end.getLine() > contentListUnboxed.length) {
       throw new ArrayIndexOutOfBoundsException("Range goes beyond the boundaries of the parsed document");
@@ -320,18 +585,22 @@ public class DocumentContext implements Comparable<DocumentContext> {
   }
 
   public MetricStorage getMetrics() {
+    prepareRestoredTree();
     return metrics.getOrCompute();
   }
 
   public ComplexityData getCognitiveComplexityData() {
+    prepareRestoredTree();
     return cognitiveComplexityData.getOrCompute();
   }
 
   public ComplexityData getCyclomaticComplexityData() {
+    prepareRestoredTree();
     return cyclomaticComplexityData.getOrCompute();
   }
 
   public DiagnosticIgnoranceComputer.Data getDiagnosticIgnorance() {
+    prepareRestoredTree();
     return diagnosticIgnoranceData.getOrCompute();
   }
 
@@ -362,7 +631,14 @@ public class DocumentContext implements Comparable<DocumentContext> {
   }
 
   public List<Diagnostic> getDiagnostics() {
+    prepareRestoredTree();
     return diagnostics.getOrCompute();
+  }
+
+  private void prepareRestoredTree() {
+    if (retainsSnapshotContent()) {
+      getSymbolTree();
+    }
   }
 
   /**
@@ -394,6 +670,10 @@ public class DocumentContext implements Comparable<DocumentContext> {
   }
 
   protected void rebuild(String content, int version) {
+    applyContent(content, version, true);
+  }
+
+  private void applyContent(String content, int version, boolean indexed) {
     acquireLocks();
 
     try {
@@ -401,15 +681,32 @@ public class DocumentContext implements Comparable<DocumentContext> {
       var fingerprint = contentFingerprint(content);
       var contentChanged = !Arrays.equals(fingerprint, contentFingerprint);
 
+      var restored = restoredContent;
+      if (restored != null && !contentChanged) {
+        restored.seedText(content);
+        this.content = version == 0 ? null : content;
+        this.version = version;
+        contentChangedOnLastRebuild = false;
+        return;
+      }
+
       boolean versionMatches = version == this.version && version != 0;
 
-      if (versionMatches && (this.content != null)) {
+      if (versionMatches && this.content != null && !snapshotDeferred) {
         // Содержимое не применяется — дерево остаётся прежним. Значит и отпечаток обязан
         // описывать его, а не то, что пришло: иначе следующий разбор того же текста счёл бы
         // документ неизменившимся, и записи, построенные по прежнему дереву, остались бы жить.
         contentChangedOnLastRebuild = false;
         clearDependantData();
         return;
+      }
+
+      var database = context.getReferenceDatabase();
+      if (contentChanged) {
+        sourceRevision = null;
+      }
+      if (indexed && contentChanged && database != null) {
+        database.invalidateDiagnosticKey();
       }
 
       // Заморозка — политика («этот документ не редактируют, его вторичные данные держим»),
@@ -430,7 +727,10 @@ public class DocumentContext implements Comparable<DocumentContext> {
       // Перечитывание того же текста — документ освобождали, а теперь он снова нужен проходу
       // доразрешения или пакетному анализу — дерева не меняет, пока оно годно: строить его
       // заново значило бы повторить заметную долю всего разбора ради того же результата.
-      if (contentChanged || !isSymbolTreeUpToDate()) {
+      boolean wasDeferred = snapshotDeferred;
+      snapshotDeferred = false;
+      snapshotTree = null;
+      if (wasDeferred || contentChanged || !isSymbolTreeUpToDate()) {
         symbolTree.set(computeSymbolTree());
       }
 
@@ -438,6 +738,9 @@ public class DocumentContext implements Comparable<DocumentContext> {
       // сорвавшийся разбор не должен выглядеть состоявшимся, иначе повторная попытка сочтёт
       // текст прежним и работу не переделает.
       contentFingerprint = fingerprint;
+      if (sourceRevision == null && database != null) {
+        sourceRevision = new SourceRevision(this, fingerprint);
+      }
       contentChangedOnLastRebuild = contentChanged;
 
     } finally {
@@ -468,11 +771,12 @@ public class DocumentContext implements Comparable<DocumentContext> {
     }
     // Свёртываются сами кодовые единицы UTF-16, кусками: перекодирование всего текста
     // в UTF-8 обходилось дороже самой свёртки.
-    var chars = new char[FINGERPRINT_CHUNK];
-    var bytes = new byte[FINGERPRINT_CHUNK * Character.BYTES];
     var length = content.length();
+    var chunk = Math.min(FINGERPRINT_CHUNK, length);
+    var chars = new char[chunk];
+    var bytes = new byte[chunk * Character.BYTES];
     for (var from = 0; from < length; from += FINGERPRINT_CHUNK) {
-      var count = Math.min(FINGERPRINT_CHUNK, length - from);
+      var count = Math.min(chunk, length - from);
       content.getChars(from, from + count, chars, 0);
       for (var i = 0; i < count; i++) {
         bytes[Character.BYTES * i] = (byte) (chars[i] >> Byte.SIZE);
@@ -493,8 +797,11 @@ public class DocumentContext implements Comparable<DocumentContext> {
     try {
       // Не Files.readString: тот бросает на байтах, недопустимых в UTF-8, и модуль в другой
       // кодировке не загрузился бы вовсе. Конструктор строки заменяет их символом-заменителем.
-      var newContent = new String(Files.readAllBytes(Path.of(uri)), StandardCharsets.UTF_8);
-      rebuild(newContent, 0);
+      if (context.isManagedSnapshot()) {
+        rebuildManagedSource(readSourceBytes());
+      } else {
+        rebuild(readSourceFile(), 0);
+      }
       return true;
     } catch (NoSuchFileException e) {
       // Файл удалили раньше, чем до него дошло чтение: временный файл, удалённый каталог.
@@ -507,19 +814,32 @@ public class DocumentContext implements Comparable<DocumentContext> {
     }
   }
 
+  void rebuildManagedSource(byte[] bytes) {
+    managedSourceDigest = ManagedSnapshotDelta.digest(bytes);
+    rebuild(new String(bytes, StandardCharsets.UTF_8), 0);
+  }
+
   protected void clearSecondaryData() {
     acquireLocks();
 
     try {
 
       content = null;
+      releaseRestoredContent();
       contentList.clear();
       tokenizer = null;
+      if (context.getReferenceDatabase() != null && contentFingerprint != null && isComputedDataFrozen) {
+        var previous = symbolTree.getAndSet(null);
+        if (!snapshotDeferred && previous != null) {
+          snapshotTree = new java.lang.ref.WeakReference<>(previous);
+        }
+        snapshotDeferred = true;
+      }
       queries.clear();
       moduleType.clear();
       clearDependantData();
 
-      if (!isComputedDataFrozen) {
+      if (!isComputedDataFrozen || snapshotDeferred) {
         cognitiveComplexityData.clear();
         cyclomaticComplexityData.clear();
         metrics.clear();
@@ -545,20 +865,44 @@ public class DocumentContext implements Comparable<DocumentContext> {
     acquireLocks();
 
     try {
+      sourceRevision = null;
       moduleType.clear();
       mdObject.clear();
       mdoRef.clear();
       clearDependantData();
       cognitiveComplexityData.clear();
       cyclomaticComplexityData.clear();
+      var restored = restoredContent;
+      if (restored != null) {
+        var rebound = new RestoredContent(restored.fingerprint);
+        rebound.text = restored.text;
+        rebound.syntax = restored.syntax;
+        rebound.diskRevision = restored.diskRevision;
+        restoredContent = rebound;
+        if (restored.syntax != null) {
+          rebound.tree(true);
+          refreshSourceRevision();
+          return true;
+        }
+        refreshSourceRevision();
+        return false;
+      }
       if (tokenizer == null) {
         contentFingerprint = null;
         return false;
       }
       symbolTree.set(computeSymbolTree());
+      refreshSourceRevision();
       return true;
     } finally {
       releaseLocks();
+    }
+  }
+
+  private void refreshSourceRevision() {
+    var fingerprint = contentFingerprint;
+    if (fingerprint != null && hasPersistentIndex()) {
+      sourceRevision = new SourceRevision(this, fingerprint);
     }
   }
 
@@ -579,33 +923,79 @@ public class DocumentContext implements Comparable<DocumentContext> {
     diagnosticsLock.unlock();
   }
 
-  private static FileType computeFileType(URI uri) {
-    String uriPath = uri.getPath();
-    if (uriPath == null) {
-      return FileType.BSL;
-    }
-
-    FileType fileTypeFromUri;
-    try {
-      fileTypeFromUri = FileType.valueOf(
-        FilenameUtils.getExtension(uriPath).toUpperCase(Locale.ENGLISH)
-      );
-    } catch (IllegalArgumentException ignored) {
-      fileTypeFromUri = FileType.BSL;
-    }
-
-    return fileTypeFromUri;
+  public static FileType computeFileType(URI uri) {
+    var path = uri.getPath();
+    return path != null && "os".equalsIgnoreCase(FilenameUtils.getExtension(path)) ? FileType.OS : FileType.BSL;
   }
 
   private String[] computeContentList() {
     return CONTENT_SPLIT_PATTERN.split(getContent(), -1);
   }
 
-  private BSLTokenizer requireTokenizer() {
+  /** Read exactly the revision whose ranges are in SQLite. Caller holds the document read lock. */
+  public Optional<String[]> readSnapshotLines() {
+    return readSnapshotText().map(text -> CONTENT_SPLIT_PATTERN.split(text, -1));
+  }
+
+  /** Reads the indexed AST without preparing semantic services. */
+  public Optional<BSLParser.FileContext> readSnapshotAst() {
+    var restored = restoredContent;
+    if (restored == null) {
+      return readSnapshotText().map(text -> new BSLTokenizer(text).getAst());
+    }
+    try {
+      restored.verifyBackingFile();
+      return Optional.of(restored.syntax().getAst());
+    } catch (DocumentContentUnavailableException unavailable) {
+      return Optional.empty();
+    }
+  }
+
+  /** Reads the indexed text without building a symbol tree or preparing workspace metadata. */
+  public Optional<String> readSnapshotText() {
+    if (!snapshotDeferred) {
+      return Optional.empty();
+    }
+    try {
+      var restored = restoredContent;
+      if (restored != null) {
+        restored.verifyBackingFile();
+        return Optional.of(restored.text());
+      }
+      var text = content;
+      if (text == null) {
+        text = readSourceFile();
+      }
+      return Arrays.equals(contentFingerprint, contentFingerprint(text)) ? Optional.of(text) : Optional.empty();
+    } catch (IOException | IllegalArgumentException | DocumentContentUnavailableException unavailable) {
+      return Optional.empty();
+    }
+  }
+
+  private String readSourceFile() throws IOException {
+    return new String(readSourceBytes(), StandardCharsets.UTF_8);
+  }
+
+  private byte[] readSourceBytes() throws IOException {
+    var file = Path.of(uri);
+    var workspace = context.getWorkspaceUri();
+    if (workspace == null || !"file".equalsIgnoreCase(workspace.getScheme())) {
+      return Files.readAllBytes(file);
+    }
+    return WorkspaceInput.readAllBytes(Path.of(workspace), file);
+  }
+
+  private <T> T withTokenizer(Function<BSLTokenizer, T> action) {
+    var restored = restoredContent;
+    return restored == null ? withLoadedTokenizer(action) : action.apply(restored.syntax());
+  }
+
+  @Locked("computeLock")
+  private <T> T withLoadedTokenizer(Function<BSLTokenizer, T> action) {
     if (tokenizer == null) {
       throw new DocumentContentUnavailableException(uri);
     }
-    return tokenizer;
+    return action.apply(tokenizer);
   }
 
   private SymbolTree computeSymbolTree() {
@@ -613,11 +1003,18 @@ public class DocumentContext implements Comparable<DocumentContext> {
   }
 
   private boolean isSymbolTreeUpToDate() {
-    return new SymbolTreeComputer(this, selfMemberClassifier, eventHandlerClassifier).isUpToDate(symbolTree.get());
+    return new SymbolTreeComputer(this, selfMemberClassifier, eventHandlerClassifier).isUpToDate(currentTree());
   }
 
 
   private ModuleType computeModuleType() {
+    var restored = context.snapshotModuleType(uri).orElse(null);
+    if (restored != null) {
+      return restored;
+    }
+    if (context.hasSnapshotMetadataSource() || fileType == FileType.OS && context.isCatalogRestored()) {
+      return oScriptModuleTypeResolver.resolve(uri).orElse(ModuleType.UNKNOWN);
+    }
     var fromConfiguration = context.getConfiguration().getModuleTypeByURI(uri);
     if (fromConfiguration != ModuleType.UNKNOWN) {
       return fromConfiguration;
@@ -626,11 +1023,11 @@ public class DocumentContext implements Comparable<DocumentContext> {
   }
 
   private Optional<MD> computeMdObject() {
-    return getServerContext().getConfiguration().findChild(getUri());
+    return context.findDocumentMetadata(uri);
   }
 
   private String computeMdoRef() {
-    return MdoRefBuilder.getMdoRef(this);
+    return context.snapshotMdoRef(uri).orElseGet(() -> MdoRefBuilder.getMdoRef(this));
   }
 
   private ComplexityData computeCognitiveComplexity() {
@@ -645,7 +1042,7 @@ public class DocumentContext implements Comparable<DocumentContext> {
 
   private MetricStorage computeMetrics() {
     var metricsTemp = new MetricStorage();
-    final List<MethodSymbol> methodsUnboxed = symbolTree.get().getMethods();
+    final List<MethodSymbol> methodsUnboxed = getSymbolTree().getMethods();
 
     metricsTemp.setFunctions(Math.toIntExact(methodsUnboxed.stream().filter(MethodSymbol::isFunction).count()));
     metricsTemp.setProcedures(methodsUnboxed.size() - metricsTemp.getFunctions());
@@ -692,6 +1089,149 @@ public class DocumentContext implements Comparable<DocumentContext> {
 
   private List<SDBLTokenizer> computeQueries() {
     return (new QueryComputer(this)).compute();
+  }
+
+  private record DiskRevision(long size, FileTime modified, FileTime created, @Nullable Object key) {
+    static DiskRevision read(Path path, @Nullable WorkspaceInput scope) throws IOException {
+      var attributes = scope == null ? Files.readAttributes(path, BasicFileAttributes.class) : scope.attributes(path);
+      return new DiskRevision(attributes.size(), attributes.lastModifiedTime(), attributes.creationTime(),
+        attributes.fileKey());
+    }
+  }
+
+  /** One confirmed revision, owned by this document. Loading source and parser state has no dependencies. */
+  private final class RestoredContent {
+    private final byte[] fingerprint;
+    private final ReentrantLock treeLock = new ReentrantLock();
+    private volatile @Nullable String text;
+    private volatile @Nullable BSLTokenizer syntax;
+    private volatile @Nullable SymbolTree tree;
+    private volatile @Nullable DiskRevision diskRevision;
+
+    private RestoredContent(byte[] fingerprint) {
+      this.fingerprint = fingerprint;
+    }
+
+    private void checkCurrent() {
+      if (Thread.currentThread().isInterrupted()) {
+        throw new CancellationException();
+      }
+      if (restoredContent != this) {
+        throw new DocumentContentUnavailableException(uri);
+      }
+    }
+
+    private synchronized void seedText(String buffer) {
+      if (text == null) {
+        text = buffer;
+      }
+    }
+
+    private String text() {
+      var cached = text;
+      return cached == null ? loadText() : cached;
+    }
+
+    private synchronized String loadText() {
+      if (text == null) {
+        verifyDisk();
+      }
+      return Objects.requireNonNull(text);
+    }
+
+    private void verifyBackingFile() {
+      if (content == null) {
+        verifyDisk();
+      }
+    }
+
+    private void verifyDisk() {
+      try {
+        var path = Path.of(uri);
+        var scope = WorkspaceInput.forWorkspace(context.getWorkspaceUri());
+        var current = DiskRevision.read(path, scope);
+        if (!current.equals(diskRevision)) {
+          loadDiskText(path, current, scope);
+        }
+      } catch (IOException | IllegalArgumentException failure) {
+        LOGGER.debug("Cannot read indexed source {}", uri, failure);
+        throw new DocumentContentUnavailableException(uri);
+      }
+    }
+
+    private synchronized void loadDiskText(Path path, DiskRevision current, @Nullable WorkspaceInput scope) throws IOException {
+      if (!current.equals(diskRevision)) {
+        checkCurrent();
+        var loaded = readSourceFile();
+        if (!Arrays.equals(fingerprint, contentFingerprint(loaded)) || !current.equals(DiskRevision.read(path, scope))) {
+          throw new DocumentContentUnavailableException(uri);
+        }
+        checkCurrent();
+        text = loaded;
+        diskRevision = current;
+      }
+    }
+
+    private BSLTokenizer syntax() {
+      var cached = syntax;
+      return cached == null ? loadSyntax() : cached;
+    }
+
+    private synchronized BSLTokenizer loadSyntax() {
+      if (syntax != null) {
+        return syntax;
+      }
+      checkCurrent();
+      var parser = new BSLTokenizer(text());
+      parser.getAst();
+      checkCurrent();
+      syntax = parser;
+      return parser;
+    }
+
+    private SymbolTree tree(boolean wait) {
+      var cached = tree;
+      if (cached != null) {
+        return cached;
+      }
+      var loading = loadingSymbolTrees.get();
+      if (loading.contains(uri)) {
+        return SymbolTreeComputer.empty(DocumentContext.this);
+      }
+      context.prepareDocumentServices(uri);
+      // A classifier can ask for another document. Only a top-level consumer may wait for its tree.
+      if (wait && loading.isEmpty() && !computeLock.isHeldByCurrentThread()) {
+        try {
+          treeLock.lockInterruptibly();
+        } catch (InterruptedException interrupted) {
+          Thread.currentThread().interrupt();
+          throw new CancellationException();
+        }
+      } else if (!treeLock.tryLock()) {
+        if (loading.isEmpty()) {
+          loadingSymbolTrees.remove();
+        }
+        return SymbolTreeComputer.empty(DocumentContext.this);
+      }
+      loading.add(uri);
+      try {
+        if (tree != null) {
+          return tree;
+        }
+        checkCurrent();
+        syntax();
+        var computed = computeSymbolTree();
+        checkCurrent();
+        tree = computed;
+        return computed;
+      } finally {
+        loading.remove(uri);
+        if (loading.isEmpty()) {
+          loadingSymbolTrees.remove();
+        }
+        treeLock.unlock();
+      }
+    }
   }
 
   @Override

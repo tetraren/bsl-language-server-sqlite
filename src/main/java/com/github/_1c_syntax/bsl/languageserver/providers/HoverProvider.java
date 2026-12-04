@@ -22,12 +22,19 @@
 package com.github._1c_syntax.bsl.languageserver.providers;
 
 import com.github._1c_syntax.bsl.languageserver.context.DocumentContext;
+import com.github._1c_syntax.bsl.languageserver.context.FileType;
 import com.github._1c_syntax.bsl.languageserver.context.symbol.Symbol;
+import com.github._1c_syntax.bsl.languageserver.hover.KeywordSymbolMarkupContentBuilder;
 import com.github._1c_syntax.bsl.languageserver.hover.MarkupContentBuilder;
+import com.github._1c_syntax.bsl.languageserver.references.KeywordReferenceFinder;
 import com.github._1c_syntax.bsl.languageserver.references.ReferenceResolver;
+import com.github._1c_syntax.bsl.languageserver.utils.Trees;
+import com.github._1c_syntax.bsl.parser.BSLParser;
 import lombok.RequiredArgsConstructor;
+import org.antlr.v4.runtime.ParserRuleContext;
 import org.eclipse.lsp4j.Hover;
 import org.eclipse.lsp4j.HoverParams;
+import org.eclipse.lsp4j.Position;
 import org.springframework.stereotype.Component;
 
 import java.util.Map;
@@ -54,12 +61,32 @@ public final class HoverProvider {
 
   private final ReferenceResolver referenceResolver;
   private final Map<Class<? extends Symbol>, MarkupContentBuilder> markupContentBuilders;
+  private final KeywordReferenceFinder keywordReferenceFinder;
+  private final KeywordSymbolMarkupContentBuilder keywordMarkup;
 
   public Optional<Hover> getHover(DocumentContext documentContext, HoverParams params) {
     return referenceResolver.findReference(documentContext.getUri(), params.getPosition())
       .flatMap(reference -> findBuilder(reference.symbol())
         .map(builder -> builder.getContent(reference))
         .map(content -> new Hover(content, reference.selectionRange())));
+  }
+
+  public Optional<Hover> cachedKeywordHover(DocumentContext document, Position position) {
+    var database = document.getServerContext().getReferenceDatabase();
+    // The regular resolver tries source occurrences and declarations before language keywords.
+    // OneScript also has annotations with their own precedence.
+    if (database == null || document.getFileType() != FileType.BSL
+        || !document.getServerContext().canReadClosedSnapshot()
+        || database.hasIndexedSymbol(document.getUri(), position)) {
+      return Optional.empty();
+    }
+    return document.readSnapshotAst()
+      .flatMap(ast -> Trees.findTerminalNodeContainsPosition(ast, position))
+      .filter(terminal -> terminal.getParent() instanceof ParserRuleContext parent
+        && parent.getRuleIndex() != BSLParser.RULE_typeName
+        && Trees.getRootParent(parent, BSLParser.RULE_typeName) == null)
+      .flatMap(terminal -> keywordReferenceFinder.findKeyword(terminal, document.getFileType()))
+      .map(symbol -> new Hover(keywordMarkup.getContent(symbol), symbol.getSelectionRange()));
   }
 
   private Optional<MarkupContentBuilder> findBuilder(Symbol symbol) {

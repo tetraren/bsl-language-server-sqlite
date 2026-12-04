@@ -22,6 +22,7 @@
 package com.github._1c_syntax.bsl.languageserver.types.registry;
 
 import com.github._1c_syntax.bsl.context.PlatformContextGrabber;
+import com.github._1c_syntax.bsl.context.PlatformFinder;
 import com.github._1c_syntax.bsl.context.api.ContextProvider;
 import com.github._1c_syntax.bsl.context.api.QueryContextProvider;
 import com.github._1c_syntax.bsl.languageserver.configuration.LanguageServerConfiguration;
@@ -33,6 +34,14 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
+import java.io.OutputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.DigestInputStream;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -51,6 +60,9 @@ import java.util.Optional;
 @WorkspaceScope
 @RequiredArgsConstructor
 public class PlatformContextProviderFactory {
+  private static final List<String> HELP_FILES = List.of(
+    "shcntx_ru.hbk", "shcntx_root.hbk", "shlang_ru.hbk", "shlang_root.hbk", "shquery_ru.hbk", "shquery_root.hbk"
+  );
 
   private final LanguageServerConfiguration configuration;
 
@@ -70,7 +82,11 @@ public class PlatformContextProviderFactory {
    *                      Внутри текста запроса действует только он, поэтому и
    *                      держится отдельно; {@code null}, если справка его не дала.
    */
-  public record PlatformContexts(ContextProvider provider, @Nullable QueryContextProvider queryProvider) {
+  public record PlatformContexts(ContextProvider provider, @Nullable QueryContextProvider queryProvider,
+                                 @Nullable String diagnosticsFingerprint) {
+    public PlatformContexts(ContextProvider provider, @Nullable QueryContextProvider queryProvider) {
+      this(provider, queryProvider, null);
+    }
   }
 
   /**
@@ -91,6 +107,11 @@ public class PlatformContextProviderFactory {
       return Optional.empty();
     }
     var binPath = platformOptions.getBinPath();
+    var cacheDiagnostics = configuration.getDiagnosticsOptions().isAnalyzeOnStart();
+    if (cacheDiagnostics && binPath == null) {
+      binPath = PlatformFinder.findLatest().map(PlatformFinder.PlatformInstall::binDir).orElse(null);
+    }
+    var fingerprint = cacheDiagnostics && binPath != null ? helpFingerprint(binPath) : null;
     var grabber = binPath != null
       ? PlatformContextGrabber.fromPlatformBin(binPath)
       : PlatformContextGrabber.autoDetect();
@@ -101,6 +122,32 @@ public class PlatformContextProviderFactory {
     }
     LOGGER.info("Loaded {} platform contexts from 1C syntax helper",
       provider.getContexts().size());
-    return Optional.of(new PlatformContexts(provider, grabber.getQueryProvider()));
+    if (fingerprint != null && binPath != null && !fingerprint.equals(helpFingerprint(binPath))) {
+      fingerprint = null;
+    }
+    return Optional.of(new PlatformContexts(provider, grabber.getQueryProvider(), fingerprint));
+  }
+
+  /** These are the inputs read by PlatformContextGrabber from a platform bin directory. */
+  private static @Nullable String helpFingerprint(Path bin) {
+    try {
+      var combined = MessageDigest.getInstance("SHA-256");
+      for (var name : HELP_FILES) {
+        var path = bin.resolve(name);
+        if (Files.notExists(path)) {
+          combined.update((byte) 0);
+          continue;
+        }
+        combined.update((byte) 1);
+        try (var input = new DigestInputStream(Files.newInputStream(path), MessageDigest.getInstance("SHA-256"))) {
+          input.transferTo(OutputStream.nullOutputStream());
+          combined.update(input.getMessageDigest().digest());
+        }
+      }
+      return HexFormat.of().formatHex(combined.digest());
+    } catch (IOException | NoSuchAlgorithmException failure) {
+      LOGGER.debug("Cannot fingerprint platform help in {}", bin, failure);
+      return null;
+    }
   }
 }

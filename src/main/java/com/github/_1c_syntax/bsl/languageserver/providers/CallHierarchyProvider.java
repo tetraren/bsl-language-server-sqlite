@@ -22,13 +22,15 @@
 package com.github._1c_syntax.bsl.languageserver.providers;
 
 import com.github._1c_syntax.bsl.languageserver.context.DocumentContext;
+import com.github._1c_syntax.bsl.languageserver.context.FileType;
+import com.github._1c_syntax.bsl.languageserver.context.ServerContextProvider;
 import com.github._1c_syntax.bsl.languageserver.context.symbol.SourceDefinedSymbol;
 import com.github._1c_syntax.bsl.languageserver.context.symbol.MethodSymbol;
 import com.github._1c_syntax.bsl.languageserver.context.symbol.Symbol;
 import com.github._1c_syntax.bsl.languageserver.references.ReferenceIndex;
 import com.github._1c_syntax.bsl.languageserver.references.ReferenceResolver;
 import com.github._1c_syntax.bsl.languageserver.references.model.Reference;
-import com.github._1c_syntax.bsl.languageserver.utils.Ranges;
+import com.github._1c_syntax.bsl.languageserver.references.model.ReferenceDatabase.CallHierarchy;
 import lombok.RequiredArgsConstructor;
 import org.eclipse.lsp4j.CallHierarchyIncomingCall;
 import org.eclipse.lsp4j.CallHierarchyIncomingCallsParams;
@@ -36,13 +38,13 @@ import org.eclipse.lsp4j.CallHierarchyItem;
 import org.eclipse.lsp4j.CallHierarchyOutgoingCall;
 import org.eclipse.lsp4j.CallHierarchyOutgoingCallsParams;
 import org.eclipse.lsp4j.CallHierarchyPrepareParams;
+import org.eclipse.lsp4j.Position;
 import org.eclipse.lsp4j.SymbolKind;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 
@@ -66,10 +68,17 @@ public class CallHierarchyProvider {
 
   private final ReferenceResolver referenceResolver;
   private final ReferenceIndex referenceIndex;
+  private final ServerContextProvider serverContextProvider;
 
-  private final Comparator<CallHierarchyItem> callHierarchyItemComparator = Comparator
-    .comparing(CallHierarchyItem::getDetail)
-    .thenComparing(CallHierarchyItem::getSelectionRange, Ranges::compare);
+  public Optional<CallHierarchy> cachedCallHierarchy(DocumentContext document, Position cursor) {
+    var server = document.getServerContext();
+    var database = server.getReferenceDatabase();
+    if (database == null || !server.canReadClosedSnapshot()) {
+      return Optional.empty();
+    }
+    return database.callHierarchy(document.getUri(), cursor, document.getFileType() == FileType.BSL,
+      uri -> serverContextProvider.getServerContext(uri).orElse(null) == server);
+  }
 
   /**
    * Подготовить элементы иерархии вызовов для указанной позиции в документе.
@@ -116,7 +125,7 @@ public class CallHierarchyProvider {
       .entrySet()
       .stream()
       .map(entry -> new CallHierarchyIncomingCall(getCallHierarchyItem(entry.getKey()), entry.getValue()))
-      .sorted((o1, o2) -> callHierarchyItemComparator.compare(o1.getFrom(), o2.getFrom()))
+      .sorted((o1, o2) -> CallHierarchy.ITEM_ORDER.compare(o1.getFrom(), o2.getFrom()))
       .toList();
   }
 
@@ -147,7 +156,7 @@ public class CallHierarchyProvider {
       .entrySet()
       .stream()
       .map(entry -> new CallHierarchyOutgoingCall(getCallHierarchyItem(entry.getKey()), entry.getValue()))
-      .sorted((o1, o2) -> callHierarchyItemComparator.compare(o1.getTo(), o2.getTo()))
+      .sorted((o1, o2) -> CallHierarchy.ITEM_ORDER.compare(o1.getTo(), o2.getTo()))
       .toList();
   }
 

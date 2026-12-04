@@ -28,12 +28,10 @@ import com.github._1c_syntax.bsl.languageserver.diagnostics.metadata.DiagnosticS
 import com.github._1c_syntax.bsl.languageserver.diagnostics.metadata.DiagnosticTag;
 import com.github._1c_syntax.bsl.languageserver.diagnostics.metadata.DiagnosticType;
 import com.github._1c_syntax.bsl.languageserver.utils.Ranges;
-import com.github._1c_syntax.bsl.mdo.Role;
 import com.github._1c_syntax.bsl.types.ModuleType;
 
 import java.util.Map;
 import java.util.Set;
-import java.util.function.Predicate;
 
 @DiagnosticMetadata(
   type = DiagnosticType.VULNERABILITY,
@@ -67,10 +65,8 @@ public class SetPermissionsForNewObjectsDiagnostic extends AbstractDiagnostic {
       return;
     }
 
-    documentContext.getServerContext().getConfiguration().getRoles().stream()
-      .filter(role -> role.getData().setForNewObjects())
-      .map(Role::getName)
-      .filter(Predicate.not(namesFullAccessRole::contains))
+    var server = documentContext.getServerContext();
+    server.rolesSettingPermissionsForNewObjects(namesFullAccessRole).stream()
       .map(info::getMessage)
       .forEach((String diagnosticMessage) -> diagnosticStorage.addDiagnostic(range, diagnosticMessage)
       );

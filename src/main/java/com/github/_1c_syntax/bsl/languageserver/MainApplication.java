@@ -25,6 +25,7 @@ import com.github._1c_syntax.bsl.languageserver.cli.AnalyzeCommand;
 import com.github._1c_syntax.bsl.languageserver.cli.FormatCommand;
 import com.github._1c_syntax.bsl.languageserver.cli.LanguageServerStartCommand;
 import com.github._1c_syntax.bsl.languageserver.cli.McpCommand;
+import com.github._1c_syntax.bsl.languageserver.cli.PersistentCacheOptions;
 import com.github._1c_syntax.bsl.languageserver.cli.VersionCommand;
 import com.github._1c_syntax.bsl.languageserver.cli.WebsocketCommand;
 import com.github._1c_syntax.utils.CaseInsensitivePattern;
@@ -51,6 +52,7 @@ import java.util.function.Predicate;
 import java.util.regex.Pattern;
 
 import static picocli.CommandLine.Command;
+import static picocli.CommandLine.Mixin;
 
 /**
  * Главный класс-лаунчер BSL Language Server.
@@ -115,6 +117,9 @@ public class MainApplication implements Callable<Integer>, ExitCodeGenerator {
     defaultValue = "")
   private String configurationOption;
 
+  @Mixin
+  private PersistentCacheOptions persistentCacheOptions;
+
   @Unmatched
   private List<String> unmatched;
 
@@ -135,7 +140,22 @@ public class MainApplication implements Callable<Integer>, ExitCodeGenerator {
 
   public static void main(String[] args) {
     args = guardSpringDebugMode(args);
+    if (Arrays.asList(args).contains("--hub-managed")) {
+      if (!isMcpSubcommand(args) || isMcpHttp(args) || !mcpProtocol(args).equals("streamable")) {
+        System.err.println("--hub-managed requires mcp --protocol streamable");
+        System.exit(2);
+        return;
+      }
+      if (Arrays.stream(args).anyMatch(arg -> arg.equals("--cache-revision") || arg.startsWith("--cache-revision="))
+        || !System.getProperty("bsl.index.revision", "").isBlank()) {
+        System.err.println("Hub supplies the revision of each workspace. Remove --cache-revision.");
+        System.exit(2);
+        return;
+      }
+    }
     applyMcpEndpointPath(args);
+    applyPersistentCacheOptions(args);
+    applyHubManagedOptions(args);
 
     var applicationContext = new SpringApplicationBuilder(MainApplication.class)
       .web(getWebApplicationType(args))
@@ -209,6 +229,9 @@ public class MainApplication implements Callable<Integer>, ExitCodeGenerator {
   }
 
   static String[] getActiveProfiles(String[] args) {
+    if (isHubManaged(args)) {
+      return new String[]{"mcp", "mcp-streamable", "hub-managed"};
+    }
     if (isMcpHttp(args)) {
       // `--mcp` flag: MCP over Streamable HTTP alongside LSP. Two distinct sub-profiles by the LSP
       // transport it sits next to: `websocket-mcp` (stdout free) vs `lsp-mcp` (stdout is the LSP channel).
@@ -225,6 +248,11 @@ public class MainApplication implements Callable<Integer>, ExitCodeGenerator {
       return new String[]{"mcp", transportProfile};
     }
     return new String[0];
+  }
+
+  private static boolean isHubManaged(String[] args) {
+    return isMcpSubcommand(args) && mcpProtocol(args).equals("streamable")
+      && Arrays.asList(args).contains("--hub-managed");
   }
 
   private static boolean isWebsocketMode(String[] args) {
@@ -336,6 +364,64 @@ public class MainApplication implements Callable<Integer>, ExitCodeGenerator {
     var mcpPath = extractOptionValue(args, "--mcp-path");
     if (mcpPath != null && !mcpPath.isBlank()) {
       System.setProperty("spring.ai.mcp.server.streamable-http.mcp-endpoint", mcpPath);
+    }
+  }
+
+  /** Передать параметры индекса до создания Spring-контекста. */
+  static void applyPersistentCacheOptions(String[] args) {
+    for (var arg : args) {
+      if (arg.equals("--persistent-cache")) {
+        System.setProperty("bsl.index.enabled", "true");
+      } else if (arg.startsWith("--persistent-cache=")) {
+        var value = arg.substring("--persistent-cache=".length());
+        if (value.equalsIgnoreCase("true") || value.equalsIgnoreCase("false")) {
+          System.setProperty("bsl.index.enabled", value);
+        }
+      }
+    }
+    var revision = extractOptionValue(args, "--cache-revision");
+    if (revision != null && !revision.startsWith("--")) {
+      System.setProperty("bsl.index.revision", revision);
+    }
+  }
+
+  /** Apply explicit CLI flags for --hub-managed before Spring starts (with env fallback). */
+  public static void applyHubManagedOptions(String[] args) {
+    if (!isHubManaged(args)) {
+      return;
+    }
+    System.setProperty("bsl.index.enabled", "true");
+
+    Boolean externalFlag = null;
+    for (var arg : args) {
+      if (arg.equals("--hub-external-roots")) {
+        externalFlag = Boolean.TRUE;
+      } else if (arg.startsWith("--hub-external-roots=")) {
+        var value = arg.substring("--hub-external-roots=".length());
+        externalFlag = "1".equals(value) || "true".equalsIgnoreCase(value);
+      }
+    }
+    if (externalFlag != null) {
+      System.setProperty("BSL_HUB_EXTERNAL_ROOTS", externalFlag ? "true" : "false");
+    }
+    var workspaceRoot = extractOptionValue(args, "--hub-workspace-root");
+    if (workspaceRoot != null && !workspaceRoot.isBlank()) {
+      System.setProperty("BSL_HUB_WORKSPACE_ROOT", workspaceRoot);
+    }
+    var cacheRoot = extractOptionValue(args, "--hub-cache-root");
+    if (cacheRoot != null && !cacheRoot.isBlank()) {
+      System.setProperty("BSL_HUB_CACHE_ROOT", cacheRoot);
+    }
+    var tokenFile = extractOptionValue(args, "--hub-control-token-file");
+    if (tokenFile != null && !tokenFile.isBlank()) {
+      System.setProperty("BSL_HUB_CONTROL_TOKEN_FILE", tokenFile);
+    }
+
+    var externalProp = System.getProperty("BSL_HUB_EXTERNAL_ROOTS");
+    var externalEnv = System.getenv("BSL_HUB_EXTERNAL_ROOTS");
+    var external = externalProp != null ? externalProp : externalEnv;
+    if ("1".equals(external) || "true".equalsIgnoreCase(external)) {
+      System.setProperty("app.platform-context.enabled", "false");
     }
   }
 

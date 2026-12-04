@@ -26,7 +26,6 @@ import com.github._1c_syntax.bsl.languageserver.configuration.platform.V8Platfor
 import com.github._1c_syntax.bsl.languageserver.context.DocumentContext;
 import com.github._1c_syntax.bsl.languageserver.context.ServerContext;
 import com.github._1c_syntax.bsl.mdclasses.Configuration;
-import com.github._1c_syntax.bsl.mdclasses.Solution;
 import com.github._1c_syntax.bsl.support.CompatibilityMode;
 import org.junit.jupiter.api.Test;
 
@@ -147,12 +146,10 @@ class PlatformMemberVersionsTest {
     when(config.getV8PlatformOptions()).thenReturn(v8opts);
     when(v8opts.getTargetVersion()).thenReturn("");
     var serverContext = mock(ServerContext.class);
-    var mdConfig = mock(Configuration.class);
     when(doc.getServerContext()).thenReturn(serverContext);
-    when(serverContext.getConfiguration())
-      .thenReturn(Solution.builder().mergedConfiguration(mdConfig).build());
     var configMode = new CompatibilityMode("8.3.14");
-    when(mdConfig.getCompatibilityMode()).thenReturn(configMode);
+    when(serverContext.configurationSettings())
+      .thenReturn(Configuration.builder().compatibilityMode(configMode).build());
 
     // when
     var mode = PlatformMemberVersions.targetCompatibilityMode(doc, config);

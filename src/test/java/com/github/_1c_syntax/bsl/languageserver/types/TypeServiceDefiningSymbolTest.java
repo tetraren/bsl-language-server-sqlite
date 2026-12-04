@@ -26,6 +26,7 @@ import com.github._1c_syntax.bsl.languageserver.context.FileType;
 import com.github._1c_syntax.bsl.languageserver.context.symbol.ConstructorSymbol;
 import com.github._1c_syntax.bsl.languageserver.context.symbol.MethodSymbol;
 import com.github._1c_syntax.bsl.languageserver.context.symbol.ModuleSymbol;
+import com.github._1c_syntax.bsl.languageserver.types.model.UserType;
 import com.github._1c_syntax.bsl.languageserver.types.registry.TypeRegistry;
 import com.github._1c_syntax.bsl.languageserver.util.CleanupContextBeforeClassAndAfterClass;
 import com.github._1c_syntax.bsl.languageserver.util.TestUtils;
@@ -34,8 +35,12 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
 import java.nio.file.Path;
+import java.net.URI;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 
 /**
  * Покрывает развилку {@link TypeService#definingSymbol} для {@link TypeKind#USER}-типов
@@ -131,5 +136,29 @@ class TypeServiceDefiningSymbolTest extends AbstractServerContextAwareTest {
       .as("не-модульное объявление возвращается без изменений")
       .get()
       .isSameAs(method);
+    assertThat(typeService.definingUri(typeRef)).contains(logContext.getUri());
+    ((UserType) typeRegistry.get(typeRef)).declaration().clear();
+    assertThat(typeService.definingUri(typeRef)).isEmpty();
+  }
+
+  @Test
+  void definingUriSurvivesClearedDeclarationAndFollowsReplacementAndRemoval() {
+    var symbol = mock(ModuleSymbol.class);
+    var firstUri = URI.create("file:///first.os");
+    var secondUri = URI.create("file:///second.os");
+    var ref = typeRegistry.registerUserType("UriRegression", symbol, FileType.OS, firstUri);
+    var first = (UserType) typeRegistry.get(ref);
+    assertThat(typeService.definingUri(ref)).contains(firstUri);
+    verify(symbol, never()).getOwner();
+    first.declaration().clear();
+
+    assertThat(typeService.definingUri(ref)).contains(firstUri);
+
+    typeRegistry.registerUserType("UriRegression", symbol, FileType.OS, secondUri);
+    ((UserType) typeRegistry.get(ref)).declaration().clear();
+    assertThat(typeService.definingUri(ref)).contains(secondUri);
+
+    typeRegistry.unregisterUserType("UriRegression");
+    assertThat(typeService.definingUri(ref)).isEmpty();
   }
 }

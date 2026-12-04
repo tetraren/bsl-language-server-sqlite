@@ -37,6 +37,7 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.function.ObjLongConsumer;
 
 /**
  * Поиск BSL/OS файлов внутри каталога с учётом исключений.
@@ -59,8 +60,32 @@ public class BSLFiles {
    * @return найденные файлы; пустая коллекция, если ничего не найдено
    */
   public static Collection<File> listBslFiles(Path srcDir, @Nullable List<String> excludePaths) {
-    var collector = new BslFileCollector(srcDir, PathExclusionUtils.filters(excludePaths));
+    var files = new ArrayList<File>();
+    walk(srcDir, new BslFileCollector(srcDir, PathExclusionUtils.filters(excludePaths), false,
+      (path, size) -> files.add(path.toFile())));
+    return files;
+  }
+
+  public record SourceFile(File file, long bytes) {}
+
+  public record SourceDiscovery(List<SourceFile> files, boolean oneScriptScanRequired) {}
+
+  public static SourceDiscovery discoverSources(Path srcDir, @Nullable List<String> excludePaths,
+                                                boolean checkForOneScript) {
+    var files = new ArrayList<SourceFile>();
+    var collector = new BslFileCollector(srcDir, PathExclusionUtils.filters(excludePaths), checkForOneScript,
+      (path, size) -> files.add(new SourceFile(path.toFile(), size)));
+    walk(srcDir, collector);
+    return new SourceDiscovery(files, collector.oneScriptScanRequired);
+  }
+
+  private static void walk(Path srcDir, BslFileCollector collector) {
     try {
+      var workspace = WorkspaceInput.forWorkspace(srcDir);
+      if (workspace != null) {
+        workspace.walk(srcDir, Integer.MAX_VALUE, collector);
+        return;
+      }
       // Атрибуты файла приходят из самого обхода. Фильтр FileUtils.listFiles спрашивал их
       // у файловой системы заново, на каждый файл и до проверки расширения, — а в выгрузке
       // конфигурации модулей лишь малая часть файлов.
@@ -68,7 +93,6 @@ public class BSLFiles {
     } catch (IOException e) {
       throw new UncheckedIOException(e);
     }
-    return collector.files;
   }
 
   /**
@@ -78,16 +102,21 @@ public class BSLFiles {
 
     private final Path root;
     private final PathExclusionUtils.ExclusionFilters exclusions;
-    private final List<File> files = new ArrayList<>();
+    private final ObjLongConsumer<Path> found;
+    private boolean oneScriptScanRequired;
 
-    private BslFileCollector(Path root, PathExclusionUtils.ExclusionFilters exclusions) {
+    private BslFileCollector(Path root, PathExclusionUtils.ExclusionFilters exclusions, boolean checkForOneScript,
+                             ObjLongConsumer<Path> found) {
       this.root = root;
       this.exclusions = exclusions;
+      this.found = found;
+      oneScriptScanRequired = !checkForOneScript;
     }
 
     @Override
     public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attributes) {
       if (!dir.equals(root) && !accepts(exclusions.directoryFilter(), dir, attributes)) {
+        oneScriptScanRequired = true;
         return FileVisitResult.SKIP_SUBTREE;
       }
       return FileVisitResult.CONTINUE;
@@ -95,10 +124,17 @@ public class BSLFiles {
 
     @Override
     public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) {
-      if (accepts(BSL_FILE_FILTER, file, attributes)
-        && isRegularFile(file, attributes)
-        && accepts(exclusions.fileFilter(), file, attributes)) {
-        files.add(file.toFile());
+      if (!oneScriptScanRequired) {
+        var name = file.getFileName().toString();
+        // The library scanner follows aliases and traverses excluded directories.
+        oneScriptScanRequired = attributes.isSymbolicLink() || attributes.isOther()
+          || "lib.config".equalsIgnoreCase(name) || name.regionMatches(true, name.length() - 3, ".os", 0, 3);
+      }
+      if (accepts(BSL_FILE_FILTER, file, attributes) && accepts(exclusions.fileFilter(), file, attributes)) {
+        var source = regularFileAttributes(file, attributes);
+        if (source != null) {
+          found.accept(file, source.size());
+        }
       }
       return FileVisitResult.CONTINUE;
     }
@@ -107,6 +143,7 @@ public class BSLFiles {
     public FileVisitResult visitFileFailed(Path file, IOException exc) {
       // Корня нет, файл удалён посреди обхода либо каталог не читается — модулей там не
       // найти, а остальные искать надо. Так же поступал и FileUtils.listFiles.
+      oneScriptScanRequired = true;
       return FileVisitResult.CONTINUE;
     }
   }
@@ -115,9 +152,16 @@ public class BSLFiles {
     return filter.accept(path, attributes) == FileVisitResult.CONTINUE;
   }
 
-  private static boolean isRegularFile(Path file, BasicFileAttributes attributes) {
+  private static @Nullable BasicFileAttributes regularFileAttributes(Path file, BasicFileAttributes attributes) {
     // Обход по ссылкам не идёт, и атрибуты ссылки — её собственные; на что она указывает,
     // приходится спросить отдельно.
-    return attributes.isRegularFile() || (attributes.isSymbolicLink() && Files.isRegularFile(file));
+    if (attributes.isSymbolicLink()) {
+      try {
+        attributes = Files.readAttributes(file, BasicFileAttributes.class);
+      } catch (IOException unavailable) {
+        return null;
+      }
+    }
+    return attributes.isRegularFile() ? attributes : null;
   }
 }

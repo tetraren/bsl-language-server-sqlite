@@ -132,7 +132,7 @@ public abstract class AbstractMetadataDiagnostic extends AbstractDiagnostic {
   }
 
   protected String getMdoRefLocal(MD mdo) {
-    return documentContext.getServerContext().getConfiguration().getMdoRefLocal(mdo);
+    return documentContext.getServerContext().configurationSettings().getMdoRefLocal(mdo);
   }
 
   /**
@@ -171,9 +171,12 @@ public abstract class AbstractMetadataDiagnostic extends AbstractDiagnostic {
    * чтож, жизнь - боль!
    */
   private void checkMetadataWithoutModules() {
-    documentContext.getServerContext().getConfiguration().getChildren().stream()
+    var server = documentContext.getServerContext();
+    var objects = server.hasSnapshotMetadataSource()
+      ? filterMdoTypes.stream().distinct().flatMap(kind -> server.metadataObjects(kind, MD.class).stream())
+      : server.getConfiguration().getChildren().stream().filter(mdo -> filterMdoTypes.contains(mdo.getMdoType()));
+    objects
       .filter(this::needToAnalyzeMdo)
-      .filter(mdo -> filterMdoTypes.contains(mdo.getMdoType()))
       .filter(mdo -> !(mdo instanceof ModuleOwner moduleOwner)
         || (moduleOwner.getModules().stream()
         .noneMatch(module -> OBJECT_MODULES.contains(module.getModuleType()))))

@@ -25,6 +25,7 @@ import com.github._1c_syntax.bsl.languageserver.configuration.LanguageServerConf
 import com.github._1c_syntax.bsl.languageserver.configuration.diagnostics.ComputeTrigger;
 import com.github._1c_syntax.bsl.languageserver.context.DocumentChangeExecutor;
 import com.github._1c_syntax.bsl.languageserver.context.DocumentContentUnavailableException;
+import com.github._1c_syntax.bsl.languageserver.context.DocumentContentReader;
 import com.github._1c_syntax.bsl.languageserver.context.DocumentContext;
 import com.github._1c_syntax.bsl.languageserver.context.DocumentState;
 import com.github._1c_syntax.bsl.languageserver.context.ServerContext;
@@ -77,6 +78,7 @@ import org.eclipse.lsp4j.ColorPresentation;
 import org.eclipse.lsp4j.ColorPresentationParams;
 import org.eclipse.lsp4j.Command;
 import org.eclipse.lsp4j.DefinitionParams;
+import org.eclipse.lsp4j.Diagnostic;
 import org.eclipse.lsp4j.DidChangeTextDocumentParams;
 import org.eclipse.lsp4j.DidCloseTextDocumentParams;
 import org.eclipse.lsp4j.DidOpenTextDocumentParams;
@@ -126,6 +128,7 @@ import org.eclipse.lsp4j.SignatureHelp;
 import org.eclipse.lsp4j.SignatureHelpParams;
 import org.eclipse.lsp4j.SymbolInformation;
 import org.eclipse.lsp4j.TextDocumentContentChangeEvent;
+import org.eclipse.lsp4j.TextDocumentItem;
 import org.eclipse.lsp4j.TextEdit;
 import org.eclipse.lsp4j.TypeHierarchyItem;
 import org.eclipse.lsp4j.TypeHierarchyPrepareParams;
@@ -155,6 +158,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
+import java.util.Optional;
 
 /**
  * Сервис обработки запросов, связанных с текстовым документом.
@@ -211,23 +215,33 @@ public class BSLTextDocumentService implements TextDocumentService, ProtocolExte
     documentExecutors.clear();
   }
 
+  private Optional<DocumentContext> findEditorDocument(String documentUri) {
+    var uri = Absolute.uri(documentUri);
+    return serverContextProvider.getServerContext(uri).flatMap(server -> {
+      if (server.isPersistentCacheEnabled()) {
+        WorkspaceContextHolder.run(server.getWorkspaceUri(), server::preparePersistentEditor);
+      }
+      return Optional.ofNullable(server.getDocument(uri));
+    });
+  }
+
   @Override
   public CompletableFuture<@Nullable Hover> hover(HoverParams params) {
-    var maybeDocument = serverContextProvider.getDocumentUnsafe(params.getTextDocument().getUri());
+    var maybeDocument = findEditorDocument(params.getTextDocument().getUri());
     if (maybeDocument.isEmpty()) {
       return CompletableFuture.completedFuture(null);
     }
     var documentContext = maybeDocument.get();
 
-    return withFreshDocumentContextNullable(
-      documentContext,
+    return withFreshDocumentContextInternal(
+      documentContext, () -> hoverProvider.cachedKeywordHover(documentContext, params.getPosition()),
       () -> hoverProvider.getHover(documentContext, params).orElse(null)
     );
   }
 
   @Override
   public CompletableFuture<Either<List<CompletionItem>, CompletionList>> completion(CompletionParams params) {
-    var maybeDocument = serverContextProvider.getDocumentUnsafe(params.getTextDocument().getUri());
+    var maybeDocument = findEditorDocument(params.getTextDocument().getUri());
     if (maybeDocument.isEmpty()) {
       return CompletableFuture.completedFuture(Either.forRight(new CompletionList(false, Collections.emptyList())));
     }
@@ -246,7 +260,7 @@ public class BSLTextDocumentService implements TextDocumentService, ProtocolExte
       // item без data — резолвить нечем, возвращаем как есть.
       return CompletableFuture.completedFuture(unresolved);
     }
-    var maybeDocument = serverContextProvider.getDocumentUnsafe(data.getUri().toString());
+    var maybeDocument = findEditorDocument(data.getUri().toString());
     if (maybeDocument.isEmpty()) {
       return CompletableFuture.completedFuture(unresolved);
     }
@@ -262,7 +276,7 @@ public class BSLTextDocumentService implements TextDocumentService, ProtocolExte
 
   @Override
   public CompletableFuture<SignatureHelp> signatureHelp(SignatureHelpParams params) {
-    var maybeDocument = serverContextProvider.getDocumentUnsafe(params.getTextDocument().getUri());
+    var maybeDocument = findEditorDocument(params.getTextDocument().getUri());
     if (maybeDocument.isEmpty()) {
       var empty = new SignatureHelp();
       empty.setSignatures(Collections.emptyList());
@@ -278,7 +292,7 @@ public class BSLTextDocumentService implements TextDocumentService, ProtocolExte
 
   @Override
   public CompletableFuture<@Nullable List<? extends DocumentHighlight>> documentHighlight(DocumentHighlightParams params) {
-    var maybeDocument = serverContextProvider.getDocumentUnsafe(params.getTextDocument().getUri());
+    var maybeDocument = findEditorDocument(params.getTextDocument().getUri());
     if (maybeDocument.isEmpty()) {
       return CompletableFuture.completedFuture(Collections.emptyList());
     }
@@ -292,7 +306,7 @@ public class BSLTextDocumentService implements TextDocumentService, ProtocolExte
 
   @Override
   public CompletableFuture<@Nullable LinkedEditingRanges> linkedEditingRange(LinkedEditingRangeParams params) {
-    var maybeDocument = serverContextProvider.getDocumentUnsafe(params.getTextDocument().getUri());
+    var maybeDocument = findEditorDocument(params.getTextDocument().getUri());
     if (maybeDocument.isEmpty()) {
       return CompletableFuture.completedFuture(null);
     }
@@ -308,14 +322,14 @@ public class BSLTextDocumentService implements TextDocumentService, ProtocolExte
   public CompletableFuture<Either<List<? extends Location>, List<? extends LocationLink>>> definition(
     DefinitionParams params
   ) {
-    var maybeDocument = serverContextProvider.getDocumentUnsafe(params.getTextDocument().getUri());
+    var maybeDocument = findEditorDocument(params.getTextDocument().getUri());
     if (maybeDocument.isEmpty()) {
       return CompletableFuture.completedFuture(Either.forRight(Collections.emptyList()));
     }
     var documentContext = maybeDocument.get();
 
-    return withFreshDocumentContext(
-      documentContext,
+    return withFreshDocumentContextInternal(
+      documentContext, () -> definitionProvider.cachedDefinition(documentContext, params.getPosition()),
       () -> definitionProvider.getDefinition(documentContext, params)
     );
   }
@@ -324,7 +338,7 @@ public class BSLTextDocumentService implements TextDocumentService, ProtocolExte
   public CompletableFuture<Either<List<? extends Location>, List<? extends LocationLink>>> implementation(
     ImplementationParams params
   ) {
-    var maybeDocument = serverContextProvider.getDocumentUnsafe(params.getTextDocument().getUri());
+    var maybeDocument = findEditorDocument(params.getTextDocument().getUri());
     if (maybeDocument.isEmpty()) {
       return CompletableFuture.completedFuture(Either.forLeft(Collections.emptyList()));
     }
@@ -338,14 +352,16 @@ public class BSLTextDocumentService implements TextDocumentService, ProtocolExte
 
   @Override
   public CompletableFuture<List<? extends Location>> references(ReferenceParams params) {
-    var maybeDocument = serverContextProvider.getDocumentUnsafe(params.getTextDocument().getUri());
+    var maybeDocument = findEditorDocument(params.getTextDocument().getUri());
     if (maybeDocument.isEmpty()) {
       return CompletableFuture.completedFuture(Collections.emptyList());
     }
     var documentContext = maybeDocument.get();
 
-    return withFreshDocumentContext(
-      documentContext,
+    return withFreshDocumentContextInternal(
+      documentContext, () -> documentContext.getServerContext().getReferenceDatabase()
+        .references(documentContext.getUri(), params.getPosition(),
+          params.getContext() != null && params.getContext().isIncludeDeclaration()),
       () -> referencesProvider.getReferences(documentContext, params)
     );
   }
@@ -354,23 +370,22 @@ public class BSLTextDocumentService implements TextDocumentService, ProtocolExte
   public CompletableFuture<List<Either<SymbolInformation, DocumentSymbol>>> documentSymbol(
     DocumentSymbolParams params
   ) {
-    var maybeDocument = serverContextProvider.getDocumentUnsafe(params.getTextDocument().getUri());
+    var maybeDocument = findEditorDocument(params.getTextDocument().getUri());
     if (maybeDocument.isEmpty()) {
       return CompletableFuture.completedFuture(null);
     }
     var documentContext = maybeDocument.get();
 
-    return withFreshDocumentContext(
-      documentContext,
+    Supplier<List<Either<SymbolInformation, DocumentSymbol>>> symbols =
       () -> documentSymbolProvider.getDocumentSymbols(documentContext).stream()
         .map(Either::<SymbolInformation, DocumentSymbol>forRight)
-        .toList()
-    );
+        .toList();
+    return withFreshDocumentContextInternal(documentContext, () -> Optional.of(symbols.get()), symbols);
   }
 
   @Override
   public CompletableFuture<List<Either<Command, CodeAction>>> codeAction(CodeActionParams params) {
-    var maybeDocument = serverContextProvider.getDocumentUnsafe(params.getTextDocument().getUri());
+    var maybeDocument = findEditorDocument(params.getTextDocument().getUri());
     if (maybeDocument.isEmpty()) {
       return CompletableFuture.completedFuture(null);
     }
@@ -384,7 +399,7 @@ public class BSLTextDocumentService implements TextDocumentService, ProtocolExte
 
   @Override
   public CompletableFuture<List<? extends CodeLens>> codeLens(CodeLensParams params) {
-    var maybeDocument = serverContextProvider.getDocumentUnsafe(params.getTextDocument().getUri());
+    var maybeDocument = findEditorDocument(params.getTextDocument().getUri());
     if (maybeDocument.isEmpty()) {
       return CompletableFuture.completedFuture(Collections.emptyList());
     }
@@ -403,7 +418,7 @@ public class BSLTextDocumentService implements TextDocumentService, ProtocolExte
       // Линза без данных — резолвить нечем, возвращаем как есть.
       return CompletableFuture.completedFuture(unresolved);
     }
-    var maybeDocument = serverContextProvider.getDocumentUnsafe(data.getUri().toString());
+    var maybeDocument = findEditorDocument(data.getUri().toString());
     if (maybeDocument.isEmpty()) {
       return CompletableFuture.completedFuture(unresolved);
     }
@@ -416,7 +431,7 @@ public class BSLTextDocumentService implements TextDocumentService, ProtocolExte
 
   @Override
   public CompletableFuture<List<? extends TextEdit>> formatting(DocumentFormattingParams params) {
-    var maybeDocument = serverContextProvider.getDocumentUnsafe(params.getTextDocument().getUri());
+    var maybeDocument = findEditorDocument(params.getTextDocument().getUri());
     if (maybeDocument.isEmpty()) {
       return CompletableFuture.completedFuture(null);
     }
@@ -430,7 +445,7 @@ public class BSLTextDocumentService implements TextDocumentService, ProtocolExte
 
   @Override
   public CompletableFuture<List<? extends TextEdit>> rangeFormatting(DocumentRangeFormattingParams params) {
-    var maybeDocument = serverContextProvider.getDocumentUnsafe(params.getTextDocument().getUri());
+    var maybeDocument = findEditorDocument(params.getTextDocument().getUri());
     if (maybeDocument.isEmpty()) {
       return CompletableFuture.completedFuture(null);
     }
@@ -444,7 +459,7 @@ public class BSLTextDocumentService implements TextDocumentService, ProtocolExte
 
   @Override
   public CompletableFuture<List<? extends TextEdit>> rangesFormatting(DocumentRangesFormattingParams params) {
-    var maybeDocument = serverContextProvider.getDocumentUnsafe(params.getTextDocument().getUri());
+    var maybeDocument = findEditorDocument(params.getTextDocument().getUri());
     if (maybeDocument.isEmpty()) {
       return CompletableFuture.completedFuture(null);
     }
@@ -458,7 +473,7 @@ public class BSLTextDocumentService implements TextDocumentService, ProtocolExte
 
   @Override
   public CompletableFuture<List<? extends TextEdit>> onTypeFormatting(DocumentOnTypeFormattingParams params) {
-    var maybeDocument = serverContextProvider.getDocumentUnsafe(params.getTextDocument().getUri());
+    var maybeDocument = findEditorDocument(params.getTextDocument().getUri());
     if (maybeDocument.isEmpty()) {
       return CompletableFuture.completedFuture(Collections.emptyList());
     }
@@ -472,7 +487,7 @@ public class BSLTextDocumentService implements TextDocumentService, ProtocolExte
 
   @Override
   public CompletableFuture<List<FoldingRange>> foldingRange(FoldingRangeRequestParams params) {
-    var maybeDocument = serverContextProvider.getDocumentUnsafe(params.getTextDocument().getUri());
+    var maybeDocument = findEditorDocument(params.getTextDocument().getUri());
     if (maybeDocument.isEmpty()) {
       return CompletableFuture.completedFuture(null);
     }
@@ -487,7 +502,7 @@ public class BSLTextDocumentService implements TextDocumentService, ProtocolExte
   @Override
   public CompletableFuture<@Nullable List<CallHierarchyItem>> prepareCallHierarchy(CallHierarchyPrepareParams params) {
     // При возврате пустого списка VSCode падает. По протоколу разрешен возврат null.
-    var maybeDocument = serverContextProvider.getDocumentUnsafe(params.getTextDocument().getUri());
+    var maybeDocument = findEditorDocument(params.getTextDocument().getUri());
     if (maybeDocument.isEmpty()) {
       return CompletableFuture.completedFuture(null);
     }
@@ -507,7 +522,7 @@ public class BSLTextDocumentService implements TextDocumentService, ProtocolExte
 
   @Override
   public CompletableFuture<SemanticTokens> semanticTokensFull(SemanticTokensParams params) {
-    var maybeDocument = serverContextProvider.getDocumentUnsafe(params.getTextDocument().getUri());
+    var maybeDocument = findEditorDocument(params.getTextDocument().getUri());
     if (maybeDocument.isEmpty()) {
       return CompletableFuture.completedFuture(null);
     }
@@ -523,7 +538,7 @@ public class BSLTextDocumentService implements TextDocumentService, ProtocolExte
   public CompletableFuture<Either<SemanticTokens, SemanticTokensDelta>> semanticTokensFullDelta(
     SemanticTokensDeltaParams params
   ) {
-    var maybeDocument = serverContextProvider.getDocumentUnsafe(params.getTextDocument().getUri());
+    var maybeDocument = findEditorDocument(params.getTextDocument().getUri());
     if (maybeDocument.isEmpty()) {
       return CompletableFuture.completedFuture(null);
     }
@@ -537,7 +552,7 @@ public class BSLTextDocumentService implements TextDocumentService, ProtocolExte
 
   @Override
   public CompletableFuture<SemanticTokens> semanticTokensRange(SemanticTokensRangeParams params) {
-    var maybeDocument = serverContextProvider.getDocumentUnsafe(params.getTextDocument().getUri());
+    var maybeDocument = findEditorDocument(params.getTextDocument().getUri());
     if (maybeDocument.isEmpty()) {
       return CompletableFuture.completedFuture(null);
     }
@@ -553,7 +568,7 @@ public class BSLTextDocumentService implements TextDocumentService, ProtocolExte
   public CompletableFuture<List<CallHierarchyIncomingCall>> callHierarchyIncomingCalls(
     CallHierarchyIncomingCallsParams params
   ) {
-    var maybeDocument = serverContextProvider.getDocumentUnsafe(params.getItem().getUri());
+    var maybeDocument = findEditorDocument(params.getItem().getUri());
     if (maybeDocument.isEmpty()) {
       return CompletableFuture.completedFuture(Collections.emptyList());
     }
@@ -569,7 +584,7 @@ public class BSLTextDocumentService implements TextDocumentService, ProtocolExte
   public CompletableFuture<List<CallHierarchyOutgoingCall>> callHierarchyOutgoingCalls(
     CallHierarchyOutgoingCallsParams params
   ) {
-    var maybeDocument = serverContextProvider.getDocumentUnsafe(params.getItem().getUri());
+    var maybeDocument = findEditorDocument(params.getItem().getUri());
     if (maybeDocument.isEmpty()) {
       return CompletableFuture.completedFuture(Collections.emptyList());
     }
@@ -584,7 +599,7 @@ public class BSLTextDocumentService implements TextDocumentService, ProtocolExte
   @Override
   public CompletableFuture<@Nullable List<TypeHierarchyItem>> prepareTypeHierarchy(TypeHierarchyPrepareParams params) {
     // При возврате пустого списка VSCode падает. По протоколу разрешен возврат null.
-    var maybeDocument = serverContextProvider.getDocumentUnsafe(params.getTextDocument().getUri());
+    var maybeDocument = findEditorDocument(params.getTextDocument().getUri());
     if (maybeDocument.isEmpty()) {
       return CompletableFuture.completedFuture(null);
     }
@@ -604,7 +619,7 @@ public class BSLTextDocumentService implements TextDocumentService, ProtocolExte
 
   @Override
   public CompletableFuture<List<TypeHierarchyItem>> typeHierarchySupertypes(TypeHierarchySupertypesParams params) {
-    var maybeDocument = serverContextProvider.getDocumentUnsafe(params.getItem().getUri());
+    var maybeDocument = findEditorDocument(params.getItem().getUri());
     if (maybeDocument.isEmpty()) {
       return CompletableFuture.completedFuture(Collections.emptyList());
     }
@@ -618,7 +633,7 @@ public class BSLTextDocumentService implements TextDocumentService, ProtocolExte
 
   @Override
   public CompletableFuture<List<TypeHierarchyItem>> typeHierarchySubtypes(TypeHierarchySubtypesParams params) {
-    var maybeDocument = serverContextProvider.getDocumentUnsafe(params.getItem().getUri());
+    var maybeDocument = findEditorDocument(params.getItem().getUri());
     if (maybeDocument.isEmpty()) {
       return CompletableFuture.completedFuture(Collections.emptyList());
     }
@@ -632,7 +647,7 @@ public class BSLTextDocumentService implements TextDocumentService, ProtocolExte
 
   @Override
   public CompletableFuture<List<@Nullable SelectionRange>> selectionRange(SelectionRangeParams params) {
-    var maybeDocument = serverContextProvider.getDocumentUnsafe(params.getTextDocument().getUri());
+    var maybeDocument = findEditorDocument(params.getTextDocument().getUri());
     if (maybeDocument.isEmpty()) {
       return CompletableFuture.completedFuture(Collections.emptyList());
     }
@@ -646,7 +661,7 @@ public class BSLTextDocumentService implements TextDocumentService, ProtocolExte
 
   @Override
   public CompletableFuture<List<ColorInformation>> documentColor(DocumentColorParams params) {
-    var maybeDocument = serverContextProvider.getDocumentUnsafe(params.getTextDocument().getUri());
+    var maybeDocument = findEditorDocument(params.getTextDocument().getUri());
     if (maybeDocument.isEmpty()) {
       return CompletableFuture.completedFuture(Collections.emptyList());
     }
@@ -660,7 +675,7 @@ public class BSLTextDocumentService implements TextDocumentService, ProtocolExte
 
   @Override
   public CompletableFuture<List<ColorPresentation>> colorPresentation(ColorPresentationParams params) {
-    var maybeDocument = serverContextProvider.getDocumentUnsafe(params.getTextDocument().getUri());
+    var maybeDocument = findEditorDocument(params.getTextDocument().getUri());
     if (maybeDocument.isEmpty()) {
       return CompletableFuture.completedFuture(Collections.emptyList());
     }
@@ -674,7 +689,7 @@ public class BSLTextDocumentService implements TextDocumentService, ProtocolExte
 
   @Override
   public CompletableFuture<List<InlayHint>> inlayHint(InlayHintParams params) {
-    var maybeDocument = serverContextProvider.getDocumentUnsafe(params.getTextDocument().getUri());
+    var maybeDocument = findEditorDocument(params.getTextDocument().getUri());
     if (maybeDocument.isEmpty()) {
       return CompletableFuture.completedFuture(Collections.emptyList());
     }
@@ -693,7 +708,7 @@ public class BSLTextDocumentService implements TextDocumentService, ProtocolExte
       // Хинт без данных — резолвить нечем, возвращаем как есть.
       return CompletableFuture.completedFuture(unresolved);
     }
-    var maybeDocument = serverContextProvider.getDocumentUnsafe(data.getUri().toString());
+    var maybeDocument = findEditorDocument(data.getUri().toString());
     if (maybeDocument.isEmpty()) {
       return CompletableFuture.completedFuture(unresolved);
     }
@@ -710,38 +725,63 @@ public class BSLTextDocumentService implements TextDocumentService, ProtocolExte
     var textDocumentItem = params.getTextDocument();
     var uri = Absolute.uri(textDocumentItem.getUri());
     var serverContext = getContextForDocument(textDocumentItem.getUri());
+    WorkspaceContextHolder.run(serverContext.getWorkspaceUri(), () -> openEditorBuffer(serverContext, uri, textDocumentItem));
+  }
+
+  private void openEditorBuffer(ServerContext serverContext, URI uri, TextDocumentItem item) {
+    if (serverContext.isPersistentCacheEnabled()) {
+      serverContext.preparePersistentEditor();
+      if (tryOpenIndexedBuffer(serverContext, uri, item)) {
+        return;
+      }
+      serverContext.prepareDocumentServices(uri);
+    }
     var lock = serverContext.getDocumentLock(uri);
     lock.writeLock().lock();
-
     try {
-      WorkspaceContextHolder.run(serverContext.getWorkspaceUri(), () -> {
-        var documentContext = serverContext.addDocument(uri);
-
-        // Create single-threaded executor for this document to serialize didChange operations
-        documentExecutors.computeIfAbsent(uri, key ->
-          new DocumentChangeExecutor(
-            documentContext,
-            BSLTextDocumentService::applyTextDocumentChanges,
-            this::processDocumentChange,
-            "doc-" + documentContext.getUri() + "-"
-          )
-        );
-
-        serverContext.openDocument(documentContext, textDocumentItem.getText(), textDocumentItem.getVersion());
-
-        if (configuration.getDiagnosticsOptions().getComputeTrigger() != ComputeTrigger.NEVER) {
-          validate(documentContext);
-        }
-      });
+      var document = serverContext.addDocument(uri);
+      registerDocumentExecutor(document);
+      serverContext.openDocument(document, item.getText(), item.getVersion());
+      if (configuration.getDiagnosticsOptions().getComputeTrigger() != ComputeTrigger.NEVER) {
+        validate(document);
+      }
     } finally {
       lock.writeLock().unlock();
     }
+  }
 
+  private boolean tryOpenIndexedBuffer(ServerContext server, URI uri, TextDocumentItem item) {
+    var lock = server.getDocumentLock(uri);
+    lock.writeLock().lock();
+    try {
+      var document = server.getDocumentNoLock(uri);
+      if (document == null || !document.isSnapshotDeferred()) {
+        return false;
+      }
+      boolean push = !clientSupportsPullDiagnostics
+        && configuration.getDiagnosticsOptions().getComputeTrigger() != ComputeTrigger.NEVER;
+      var cached = push ? diagnosticProvider.cachedDiagnostics(document) : Optional.<List<Diagnostic>>empty();
+      if ((push && cached.isEmpty()) || !server.tryOpenSnapshotBuffer(document, item.getText(), item.getVersion())) {
+        return false;
+      }
+      registerDocumentExecutor(document);
+      cached.ifPresent(diagnostics -> diagnosticProvider.publishDiagnostics(uri, diagnostics, document.getVersion()));
+      return true;
+    } finally {
+      lock.writeLock().unlock();
+    }
+  }
+
+  private void registerDocumentExecutor(DocumentContext document) {
+    var uri = document.getUri();
+    documentExecutors.computeIfAbsent(uri, key -> new DocumentChangeExecutor(
+      document, BSLTextDocumentService::applyTextDocumentChanges, this::processDocumentChange, "doc-" + uri + "-"
+    ));
   }
 
   @Override
   public void didChange(DidChangeTextDocumentParams params) {
-    var maybeDocument = serverContextProvider.getDocumentUnsafe(params.getTextDocument().getUri());
+    var maybeDocument = findEditorDocument(params.getTextDocument().getUri());
     if (maybeDocument.isEmpty()) {
       LOGGER.warn("Received didChange, but document is not found in context. uri={}", params.getTextDocument().getUri());
       return;
@@ -750,7 +790,6 @@ public class BSLTextDocumentService implements TextDocumentService, ProtocolExte
 
     var uri = documentContext.getUri();
     var serverContext = getContextForDocument(params.getTextDocument().getUri());
-
     // Acquire read lock to ensure document is not being modified by addDocument/removeDocument
     var lock = serverContext.getDocumentLock(uri);
     lock.readLock().lock();
@@ -779,7 +818,7 @@ public class BSLTextDocumentService implements TextDocumentService, ProtocolExte
 
   @Override
   public void didClose(DidCloseTextDocumentParams params) {
-    var maybeDocument = serverContextProvider.getDocumentUnsafe(params.getTextDocument().getUri());
+    var maybeDocument = findEditorDocument(params.getTextDocument().getUri());
     if (maybeDocument.isEmpty()) {
       return;
     }
@@ -833,20 +872,13 @@ public class BSLTextDocumentService implements TextDocumentService, ProtocolExte
     // @EventListener-подписчики ServerContextDocumentClosedEvent корректно резолвились.
     // Текст освобождается под блокировкой записи: запросы, которые уже читают документ,
     // дорабатывают, а не теряют текст посреди вычисления.
-    var lock = serverContext.getDocumentLock(uri);
-    lock.writeLock().lock();
-    try {
-      WorkspaceContextHolder.run(serverContext.getWorkspaceUri(), () -> {
-        serverContext.closeDocument(documentContext);
-        // Пока документ был открыт, удаление его файла не выгружало документ: им владел
-        // клиент. Теперь владельца нет, и документ без файла остался бы в индексах.
-        if (isFileDeleted(uri)) {
-          serverContext.removeDocument(uri);
-        }
-      });
-    } finally {
-      lock.writeLock().unlock();
-    }
+    WorkspaceContextHolder.run(serverContext.getWorkspaceUri(), () -> {
+      serverContext.closeDocument(documentContext);
+      // Пока документ был открыт, удаление его файла не выгружало документ: им владел клиент.
+      if (isFileDeleted(uri)) {
+        serverContext.removeDocument(uri);
+      }
+    });
 
     if (!clientSupportsPullDiagnostics) {
       diagnosticProvider.publishEmptyDiagnosticList(documentContext);
@@ -875,23 +907,31 @@ public class BSLTextDocumentService implements TextDocumentService, ProtocolExte
 
   @Override
   public void didSave(DidSaveTextDocumentParams params) {
-    var maybeDocument = serverContextProvider.getDocumentUnsafe(params.getTextDocument().getUri());
+    var maybeDocument = findEditorDocument(params.getTextDocument().getUri());
     if (maybeDocument.isEmpty()) {
       return;
     }
     var documentContext = maybeDocument.get();
 
-    withFreshDocumentContextNullable(documentContext, () -> {
+    withFreshDocumentContextInternal(documentContext, () -> {
+      if (clientSupportsPullDiagnostics || configuration.getDiagnosticsOptions().getComputeTrigger() == ComputeTrigger.NEVER) {
+        return Optional.of(false);
+      }
+      return diagnosticProvider.cachedDiagnostics(documentContext).map(diagnostics -> {
+        diagnosticProvider.publishDiagnostics(documentContext.getUri(), diagnostics, documentContext.getVersion());
+        return true;
+      });
+    }, () -> {
       if (configuration.getDiagnosticsOptions().getComputeTrigger() != ComputeTrigger.NEVER) {
         validate(documentContext);
       }
-      return null;
+      return true;
     });
   }
 
   @Override
   public CompletableFuture<List<DocumentLink>> documentLink(DocumentLinkParams params) {
-    var maybeDocument = serverContextProvider.getDocumentUnsafe(params.getTextDocument().getUri());
+    var maybeDocument = findEditorDocument(params.getTextDocument().getUri());
     if (maybeDocument.isEmpty()) {
       return CompletableFuture.completedFuture(null);
     }
@@ -905,7 +945,7 @@ public class BSLTextDocumentService implements TextDocumentService, ProtocolExte
 
   @Override
   public CompletableFuture<Diagnostics> diagnostics(DiagnosticParams params) {
-    var maybeDocument = serverContextProvider.getDocumentUnsafe(params.getTextDocument().getUri());
+    var maybeDocument = findEditorDocument(params.getTextDocument().getUri());
     if (maybeDocument.isEmpty()) {
       return CompletableFuture.completedFuture(Diagnostics.EMPTY);
     }
@@ -929,7 +969,7 @@ public class BSLTextDocumentService implements TextDocumentService, ProtocolExte
 
   @Override
   public CompletableFuture<DocumentDiagnosticReport> diagnostic(DocumentDiagnosticParams params) {
-    var maybeDocument = serverContextProvider.getDocumentUnsafe(params.getTextDocument().getUri());
+    var maybeDocument = findEditorDocument(params.getTextDocument().getUri());
     if (maybeDocument.isEmpty()) {
       return CompletableFuture.completedFuture(
         new DocumentDiagnosticReport(new RelatedFullDocumentDiagnosticReport(Collections.emptyList()))
@@ -937,15 +977,15 @@ public class BSLTextDocumentService implements TextDocumentService, ProtocolExte
     }
     var documentContext = maybeDocument.get();
 
-    return withFreshDocumentContext(
-      documentContext,
+    return withFreshDocumentContextInternal(
+      documentContext, () -> diagnosticProvider.cachedDiagnostic(documentContext),
       () -> diagnosticProvider.getDiagnostic(documentContext)
     );
   }
 
   @Override
   public CompletableFuture<Either3<Range, PrepareRenameResult, PrepareRenameDefaultBehavior>> prepareRename(PrepareRenameParams params) {
-    var maybeDocument = serverContextProvider.getDocumentUnsafe(params.getTextDocument().getUri());
+    var maybeDocument = findEditorDocument(params.getTextDocument().getUri());
     if (maybeDocument.isEmpty()) {
       return CompletableFuture.completedFuture(null);
     }
@@ -959,7 +999,7 @@ public class BSLTextDocumentService implements TextDocumentService, ProtocolExte
 
   @Override
   public CompletableFuture<WorkspaceEdit> rename(RenameParams params) {
-    var maybeDocument = serverContextProvider.getDocumentUnsafe(params.getTextDocument().getUri());
+    var maybeDocument = findEditorDocument(params.getTextDocument().getUri());
     if (maybeDocument.isEmpty()) {
       return CompletableFuture.completedFuture(null);
     }
@@ -1125,18 +1165,19 @@ public class BSLTextDocumentService implements TextDocumentService, ProtocolExte
     DocumentContext documentContext,
     Supplier<@Nullable T> supplier
   ) {
-    return withFreshDocumentContextInternal(documentContext, supplier);
+    return withFreshDocumentContextInternal(documentContext, Optional::empty, supplier);
   }
 
   private <T> CompletableFuture<T> withFreshDocumentContext(
     DocumentContext documentContext,
     Supplier<T> supplier
   ) {
-    return withFreshDocumentContextInternal(documentContext, supplier);
+    return withFreshDocumentContextInternal(documentContext, Optional::empty, supplier);
   }
 
   private <T> CompletableFuture<T> withFreshDocumentContextInternal(
     DocumentContext documentContext,
+    Supplier<? extends Optional<? extends T>> cached,
     Supplier<T> supplier
   ) {
     var executor = documentExecutors.get(documentContext.getUri());
@@ -1154,16 +1195,26 @@ public class BSLTextDocumentService implements TextDocumentService, ProtocolExte
           cancelChecker.checkCanceled();
           var serverContext = getContextForDocument(documentContext.getUri().toString());
           var lock = serverContext.getDocumentLock(documentContext.getUri());
-          lock.readLock().lock();
           try (var workspaceContext = WorkspaceContextHolder.forUri(serverContext.getWorkspaceUri())) {
-            return supplier.get();
+            lock.readLock().lock();
+            try {
+              if (!documentContext.isSnapshotDeferred()) {
+                return supplier.get();
+              }
+              var answer = cached.get();
+              if (answer.isPresent()) {
+                return answer.get();
+              }
+            } finally {
+              lock.readLock().unlock();
+            }
+            return DocumentContentReader.read(serverContext, documentContext.getUri(), documentContext,
+              current -> supplier.get());
           } catch (DocumentContentUnavailableException e) {
             // Посреди вычисления текст не пропадёт: didClose освобождает его под блокировкой
             // записи. Но запрос мог начаться уже после закрытия документа, а ему нужен текст.
             // Запросам, которым текст не нужен (иерархии по закрытым файлам), это не мешает.
             throw toResponseError(serverContext, documentContext, e);
-          } finally {
-            lock.readLock().unlock();
           }
         }
       )

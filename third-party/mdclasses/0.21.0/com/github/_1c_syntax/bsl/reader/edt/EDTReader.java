@@ -1,0 +1,437 @@
+/*
+ * This file is a part of MDClasses.
+ *
+ * Copyright (c) 2019 - 2026
+ * Tymko Oleg <olegtymko@yandex.ru>, Maximov Valery <maximovvalery@gmail.com> and contributors
+ *
+ * SPDX-License-Identifier: LGPL-3.0-or-later
+ * Modified for BSL Language Server on 2026-12-02 to scope local EDT inputs.
+ *
+ * MDClasses is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU Lesser General Public
+ * License as published by the Free Software Foundation; either
+ * version 3.0 of the License, or (at your option) any later version.
+ *
+ * MDClasses is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * Lesser General Public License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public
+ * License along with MDClasses.
+ */
+package com.github._1c_syntax.bsl.reader.edt;
+
+import com.github._1c_syntax.bsl.languageserver.utils.WorkspaceInput;
+import com.github._1c_syntax.bsl.mdclasses.Configuration;
+import com.github._1c_syntax.bsl.mdclasses.ExternalReport;
+import com.github._1c_syntax.bsl.mdclasses.ExternalSource;
+import com.github._1c_syntax.bsl.mdclasses.MDCReadSettings;
+import com.github._1c_syntax.bsl.mdclasses.MDClass;
+import com.github._1c_syntax.bsl.mdo.Language;
+import com.github._1c_syntax.bsl.mdo.children.AccountingFlag;
+import com.github._1c_syntax.bsl.mdo.children.Dimension;
+import com.github._1c_syntax.bsl.mdo.children.DocumentJournalColumn;
+import com.github._1c_syntax.bsl.mdo.children.EnumValue;
+import com.github._1c_syntax.bsl.mdo.children.ExtDimensionAccountingFlag;
+import com.github._1c_syntax.bsl.mdo.children.ExternalDataSourceCube;
+import com.github._1c_syntax.bsl.mdo.children.ExternalDataSourceCubeDimensionTable;
+import com.github._1c_syntax.bsl.mdo.children.ExternalDataSourceFunction;
+import com.github._1c_syntax.bsl.mdo.children.ExternalDataSourceTable;
+import com.github._1c_syntax.bsl.mdo.children.ExternalDataSourceTableField;
+import com.github._1c_syntax.bsl.mdo.children.HTTPServiceMethod;
+import com.github._1c_syntax.bsl.mdo.children.HTTPServiceURLTemplate;
+import com.github._1c_syntax.bsl.mdo.children.IntegrationServiceChannel;
+import com.github._1c_syntax.bsl.mdo.children.ObjectAttribute;
+import com.github._1c_syntax.bsl.mdo.children.ObjectCommand;
+import com.github._1c_syntax.bsl.mdo.children.ObjectForm;
+import com.github._1c_syntax.bsl.mdo.children.ObjectTabularSection;
+import com.github._1c_syntax.bsl.mdo.children.ObjectTemplate;
+import com.github._1c_syntax.bsl.mdo.children.Recalculation;
+import com.github._1c_syntax.bsl.mdo.children.Resource;
+import com.github._1c_syntax.bsl.mdo.children.StandardAttribute;
+import com.github._1c_syntax.bsl.mdo.children.TaskAddressingAttribute;
+import com.github._1c_syntax.bsl.mdo.children.WebServiceOperation;
+import com.github._1c_syntax.bsl.mdo.children.WebServiceOperationParameter;
+import com.github._1c_syntax.bsl.mdo.storage.form.FormAttribute;
+import com.github._1c_syntax.bsl.mdo.storage.form.FormDynamicListAttribute;
+import com.github._1c_syntax.bsl.reader.common.DataCompositionFields;
+import com.github._1c_syntax.bsl.reader.common.xstream.ExtendStaxDriver;
+import com.github._1c_syntax.bsl.mdo.storage.EmptyFormData;
+import com.github._1c_syntax.bsl.mdo.storage.FormData;
+import com.github._1c_syntax.bsl.mdo.storage.ManagedFormData;
+import com.github._1c_syntax.bsl.reader.MDReader;
+import com.github._1c_syntax.bsl.reader.common.LazyFormData;
+import com.github._1c_syntax.bsl.reader.common.MetadataInput;
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
+import com.github._1c_syntax.bsl.reader.common.context.AbstractReaderContext;
+import com.github._1c_syntax.bsl.reader.common.converter.AdditionalIndexesWrapper;
+import com.github._1c_syntax.bsl.reader.common.converter.DesignerRootWrapper;
+import com.github._1c_syntax.bsl.reader.common.xstream.ExtendXStream;
+import com.github._1c_syntax.bsl.reader.edt.converter.EDTConverter;
+import com.github._1c_syntax.bsl.reader.edt.converter.Unmarshaller;
+import com.github._1c_syntax.bsl.types.ConfigurationSource;
+import com.github._1c_syntax.bsl.types.MDOType;
+import com.github._1c_syntax.bsl.types.ModuleType;
+import com.thoughtworks.xstream.XStream;
+import com.thoughtworks.xstream.converters.UnmarshallingContext;
+import com.thoughtworks.xstream.core.ClassLoaderReference;
+import com.thoughtworks.xstream.core.util.CompositeClassLoader;
+import com.thoughtworks.xstream.io.HierarchicalStreamReader;
+import lombok.Getter;
+import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.io.FilenameUtils;
+import org.jspecify.annotations.Nullable;
+
+import java.io.UncheckedIOException;
+import java.nio.file.FileSystemException;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.List;
+
+@Slf4j
+public class EDTReader implements MDReader {
+
+  /**
+   * Путь к файлу описания конфигурации
+   */
+  public static final String CONFIGURATION_MDO_PATH = Paths.get("src", "Configuration", "Configuration.mdo")
+    .toString();
+
+  /**
+   * Имя корневого файла конфигурации
+   */
+  public static final String CONFIGURATION_MDO_FILE_NAME = "Configuration.mdo";
+
+  /**
+   * Файл условного оформления формы
+   */
+  private static final String CONDITIONAL_APPEARANCE_FILE = "ConditionalAppearance.dcssca";
+
+  /**
+   * Каталог дополнительных сведений реквизита формы
+   */
+  private static final String EXT_INFO_FOLDER = "ExtInfo";
+
+  /**
+   * Файл настроек динамического списка
+   */
+  private static final String LIST_SETTINGS_FILE = "ListSettings.dcss";
+
+  @Getter
+  private final ExtendXStream xstream;
+
+  @Getter
+  private final Path rootPath;
+
+  @Getter
+  private final MDCReadSettings readSettings;
+
+  @Getter
+  private final @Nullable WorkspaceInput workspaceInput;
+
+  private final Cache<Path, FormData> formDataCache = Caffeine.newBuilder()
+    .maximumSize(16)
+    .build();
+  private final ExtendStaxDriver compositionStaxDriver;
+
+  public EDTReader(Path path, MDCReadSettings readSettings) {
+    this(path, readSettings, WorkspaceInput.forWorkspace(path));
+  }
+
+  public EDTReader(Path path, MDCReadSettings readSettings, @Nullable WorkspaceInput workspaceInput) {
+    this.workspaceInput = workspaceInput;
+    var normalizedPath = path.toAbsolutePath();
+    if (MetadataInput.isFile(normalizedPath, workspaceInput)
+      && CONFIGURATION_MDO_FILE_NAME.equals(normalizedPath.toFile().getName())) { // передали сам файл, а не каталог
+      this.rootPath = computeRootPath(normalizedPath);
+    } else {
+      this.rootPath = path;
+    }
+    MetadataInput.checkReaderRoot(rootPath, workspaceInput);
+    this.readSettings = readSettings;
+    this.xstream = createXMLMapper();
+    this.compositionStaxDriver = new ExtendStaxDriver(this);
+
+    if (!readSettings.skipSupport()) {
+      MetadataInput.readSupportData(supportConfigPath(), workspaceInput);
+    }
+  }
+
+  private static Path computeRootPath(Path normalizedPath) {
+    var configurationDir = normalizedPath.getParent();
+    if (configurationDir == null) {
+      throw new IllegalArgumentException(
+        "Не удалось определить каталог Configuration для файла " + normalizedPath);
+    }
+    var srcDir = configurationDir.getParent();
+    var projectRoot = srcDir != null ? srcDir.getParent() : null;
+    if (srcDir == null || projectRoot == null) {
+      throw new IllegalArgumentException(
+        "Не удалось определить корень проекта EDT для файла " + normalizedPath);
+    }
+    return projectRoot;
+  }
+
+  @Override
+  public ConfigurationSource getConfigurationSource() {
+    return ConfigurationSource.EDT;
+  }
+
+  @Override
+  public MDClass readConfiguration() {
+    var path = mdoPath(rootPath, MDOType.CONFIGURATION, MDOType.CONFIGURATION.nameEn());
+    var configuration = (MDClass) read(path);
+    if (configuration == null && workspaceInput != null) {
+      throw new UncheckedIOException(new FileSystemException(path.toString(), null, "Cannot read configuration"));
+    }
+    return configuration == null ? Configuration.EMPTY : configuration;
+  }
+
+  @Override
+  public ExternalSource readExternalSource() {
+    var value = read(rootPath);
+    if (value instanceof ExternalSource externalSource) {
+      return externalSource;
+    } else {
+      return ExternalReport.EMPTY;
+    }
+  }
+
+  @Override
+  @Nullable
+  public Object read(Path folder, String fullName) {
+    var dotPosition = fullName.indexOf('.');
+    var type = MDOType.fromValue(fullName.substring(0, dotPosition));
+    var name = fullName.substring(dotPosition + 1);
+
+    if (type.isPresent()) {
+      Path path;
+      var typeValue = type.get();
+      if (rootPath.equals(folder)) {
+        path = mdoPath(folder, typeValue, name);
+      } else {
+        path = mdoPath(folder, name);
+      }
+
+      if (!MetadataInput.exists(path, workspaceInput)
+        && (MDOType.INTERFACE.equals(typeValue) || MDOType.STYLE.equals(typeValue))) {
+        path = unknownMdoPath(folder, typeValue, name);
+      }
+
+      return read(path);
+    }
+    return null;
+  }
+
+  @Override
+  @Nullable
+  public FormData readFormData(Path currentPath, String name, MDOType mdoType) {
+    Path formDataPath;
+    var basePath = currentPath.getParent().toString();
+    if (mdoType == MDOType.COMMON_FORM) {
+      formDataPath = Path.of(basePath, "Form.form");
+    } else {
+      formDataPath = Path.of(basePath, MDOType.FORM.groupName(), name, "Form.form");
+    }
+
+    if (!MetadataInput.exists(formDataPath, workspaceInput)) {
+      return EmptyFormData.EMPTY;
+    }
+    return new LazyFormData(formDataPath, this::loadFormData);
+  }
+
+  @Override
+  public HierarchicalStreamReader createXmlReader(Path path) {
+    return compositionStaxDriver.createReader(path.toFile());
+  }
+
+  private FormData loadFormData(Path formDataPath) {
+    var cached = formDataCache.get(formDataPath, path -> {
+      if (!MetadataInput.exists(path, workspaceInput)) {
+        return EmptyFormData.EMPTY;
+      }
+      var value = read(path);
+      if (value instanceof ManagedFormData managedFormData) {
+        return withCompositionSettings(managedFormData, path.getParent());
+      }
+      return value instanceof FormData formData ? formData : EmptyFormData.EMPTY;
+    });
+    return cached == null ? EmptyFormData.EMPTY : cached;
+  }
+
+  /**
+   * Дочитывает настройки компоновки, которые EDT держит отдельными файлами:
+   * условное оформление формы лежит рядом с ней, а настройки динамического
+   * списка — в каталоге его реквизита
+   */
+  private ManagedFormData withCompositionSettings(ManagedFormData formData, Path formFolder) {
+    var appearanceFields = compositionFields(formFolder.resolve(CONDITIONAL_APPEARANCE_FILE));
+    var attributes = formData.getAttributes().stream()
+      .map(attribute -> withSettingsFields(attribute, formFolder))
+      .toList();
+    if (appearanceFields.isEmpty() && attributes.equals(formData.getAttributes())) {
+      return formData;
+    }
+    return formData.toBuilder()
+      .clearAttributes()
+      .attributes(attributes)
+      .clearConditionalAppearanceFields()
+      .conditionalAppearanceFields(appearanceFields)
+      .build();
+  }
+
+  private FormAttribute withSettingsFields(FormAttribute attribute, Path formFolder) {
+    if (!(attribute instanceof FormDynamicListAttribute dynamicList)) {
+      return attribute;
+    }
+    var settingsPath = formFolder.resolve(
+      Path.of(MDOType.ATTRIBUTE.groupName(), dynamicList.getName(), EXT_INFO_FOLDER, LIST_SETTINGS_FILE));
+    var fields = compositionFields(settingsPath);
+    if (fields.isEmpty()) {
+      return attribute;
+    }
+    return dynamicList.toBuilder()
+      .clearSettingsFields()
+      .settingsFields(fields)
+      .build();
+  }
+
+  /**
+   * Поля, названные в настройках компоновки из отдельного файла
+   *
+   * @param path путь к файлу настроек
+   * @return поля; пусто, если файла нет
+   */
+  private List<String> compositionFields(Path path) {
+    if (!MetadataInput.exists(path, workspaceInput)) {
+      return List.of();
+    }
+    var reader = compositionStaxDriver.createReader(path.toFile());
+    try {
+      return DataCompositionFields.collect(reader);
+    } finally {
+      reader.close();
+    }
+  }
+
+  @Override
+  public AdditionalIndexesWrapper readAdditionalIndexes(Path currentPath, String name, MDOType mdoType) {
+    var additionalIndexesPath = Paths.get(currentPath.getParent().toString(), "AdditionalIndexes.aindex");
+    if (MetadataInput.exists(additionalIndexesPath, workspaceInput)) {
+      var value = read(additionalIndexesPath);
+      if (value instanceof AdditionalIndexesWrapper data) {
+        return data;
+      }
+    }
+    return AdditionalIndexesWrapper.EMPTY;
+  }
+
+  @Override
+  public Path moduleFolder(Path mdoPath, MDOType mdoType) {
+    if (mdoType == MDOType.EXTERNAL_DATA_SOURCE_TABLE) {
+      return mdoPath.getParent().getParent();
+    } else if (!MDOType.valuesWithoutChildren().contains(mdoType)) {
+      return Paths.get(mdoPath.getParent().toString(), mdoType.groupName());
+    } else {
+      return mdoTypeFolderPath(mdoPath);
+    }
+  }
+
+  @Override
+  public Path modulePath(Path folder, String name, ModuleType moduleType) {
+    if (ModuleType.byMDOType(MDOType.CONFIGURATION).contains(moduleType)) {
+      return Paths.get(folder.toString(), MDOType.CONFIGURATION.nameEn(), moduleType.getFileName());
+    }
+    return Paths.get(folder.toString(), name, moduleType.getFileName());
+  }
+
+  @Override
+  public Path mdoTypeFolderPath(Path mdoPath) {
+    return Paths.get(FilenameUtils.getFullPathNoEndSeparator(
+      FilenameUtils.getFullPathNoEndSeparator(mdoPath.toString())));
+  }
+
+  @Override
+  public String subsystemsNodeName() {
+    return "subsystems";
+  }
+
+  @Override
+  public void unmarshal(HierarchicalStreamReader reader,
+                        UnmarshallingContext context,
+                        AbstractReaderContext readerContext) {
+    Unmarshaller.unmarshal(reader, context, readerContext);
+  }
+
+  private ExtendXStream createXMLMapper() {
+    var classLoaderReference = new ClassLoaderReference(new CompositeClassLoader());
+    var mapper = ExtendXStream.buildMapper(classLoaderReference);
+    var xStream = new ExtendXStream(this, classLoaderReference, mapper);
+
+    // необходимо зарегистрировать все используемые классы
+    registerClasses(xStream);
+    // для каждого типа данных или поля необходимо зарегистрировать конвертер
+    ExtendXStream.registerConverters(xStream,
+      "com.github._1c_syntax.bsl.reader.edt.converter",
+      EDTConverter.class);
+
+    return xStream;
+  }
+
+  private static void registerClasses(XStream xStream) {
+    xStream.alias("MetaDataObject", DesignerRootWrapper.class); // для чтения неконвертируемых типов
+    xStream.alias("accountingFlags", AccountingFlag.class);
+    xStream.alias("addressingAttributes", TaskAddressingAttribute.class);
+    xStream.alias("attributes", ObjectAttribute.class);
+    xStream.alias("columns", DocumentJournalColumn.class);
+    xStream.alias("commands", ObjectCommand.class);
+    xStream.alias("dimensions", Dimension.class);
+    xStream.alias("enumValues", EnumValue.class);
+    xStream.alias("extDimensionAccountingFlags", ExtDimensionAccountingFlag.class);
+    xStream.alias("forms", ObjectForm.class);
+    xStream.alias("integrationServiceChannels", IntegrationServiceChannel.class);
+    xStream.alias("languages", Language.class);
+    xStream.alias("methods", HTTPServiceMethod.class);
+    xStream.alias("operations", WebServiceOperation.class);
+    xStream.alias("parameters", WebServiceOperationParameter.class);
+    xStream.alias("recalculations", Recalculation.class);
+    xStream.alias("resources", Resource.class);
+    xStream.alias("tables", ExternalDataSourceTable.class);
+    xStream.alias("Table", ExternalDataSourceTable.class);
+    xStream.alias("tableFields", ExternalDataSourceTableField.class);
+    xStream.alias("tabularSections", ObjectTabularSection.class);
+    xStream.alias("templates", ObjectTemplate.class);
+    xStream.alias("urlTemplates", HTTPServiceURLTemplate.class);
+    xStream.alias("Form", ManagedFormData.class);
+    xStream.alias("standardAttributes", StandardAttribute.class);
+    xStream.alias("cubes", ExternalDataSourceCube.class);
+    xStream.alias("Cube", ExternalDataSourceCube.class);
+    xStream.alias("functions", ExternalDataSourceFunction.class);
+    xStream.alias("dimensionTables", ExternalDataSourceCubeDimensionTable.class);
+    xStream.alias("DimensionTable", ExternalDataSourceCubeDimensionTable.class);
+    xStream.alias("fields", ExternalDataSourceTableField.class);
+  }
+
+  private Path supportConfigPath() {
+    var configurationDir = Paths.get(rootPath.toString(), "src", MDOType.CONFIGURATION.nameEn());
+    var distr = Paths.get(configurationDir.toString(), "Configuration.distr");
+    if (MetadataInput.exists(distr, workspaceInput)) {
+      return distr;
+    }
+    return Paths.get(configurationDir.toString(), "ParentConfigurations.bin");
+  }
+
+  private static Path mdoPath(Path rootPath, MDOType type, String name) {
+    return mdoPath(Paths.get(rootPath.toString(), "src", type.groupName()), name);
+  }
+
+  private static Path mdoPath(Path folder, String name) {
+    return Paths.get(folder.toString(), name, name + ".mdo");
+  }
+
+  private static Path unknownMdoPath(Path rootPath, MDOType type, String name) {
+    return Paths.get(rootPath.toString(), "unknown", type.groupName(), name + ".xml");
+  }
+}

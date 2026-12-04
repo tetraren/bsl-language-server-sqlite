@@ -150,9 +150,9 @@ public class Pointcuts {
   }
 
   /**
-   * Это вызов метода populateContext.
+   * Общий проход наполнения для индекса в памяти и SQLite.
    */
-  @Pointcut("isBSLLanguageServerScope() && execution(* populateContext(..))")
+  @Pointcut("isBSLLanguageServerScope() && execution(private * populateFiles(..))")
   public void isPopulateContextCall() {
     // no-op
   }

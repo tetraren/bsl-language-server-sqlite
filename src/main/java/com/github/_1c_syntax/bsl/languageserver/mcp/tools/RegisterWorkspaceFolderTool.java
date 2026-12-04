@@ -46,7 +46,7 @@ import java.nio.file.Path;
  * текущее состояние с признаком {@code alreadyRegistered}.
  */
 @Component
-@Profile("mcp")
+@Profile("mcp & !hub-managed")
 @RequiredArgsConstructor
 public class RegisterWorkspaceFolderTool {
 

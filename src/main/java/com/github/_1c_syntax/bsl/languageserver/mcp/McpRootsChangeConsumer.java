@@ -45,7 +45,7 @@ import java.util.function.BiConsumer;
  */
 @Slf4j
 @Component
-@Profile("mcp")
+@Profile("mcp & !hub-managed")
 @RequiredArgsConstructor
 public class McpRootsChangeConsumer implements BiConsumer<McpSyncServerExchange, List<Root>> {
 

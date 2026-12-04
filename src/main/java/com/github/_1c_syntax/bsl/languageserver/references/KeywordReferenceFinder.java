@@ -22,6 +22,7 @@
 package com.github._1c_syntax.bsl.languageserver.references;
 
 import com.github._1c_syntax.bsl.languageserver.configuration.LanguageServerConfiguration;
+import com.github._1c_syntax.bsl.languageserver.context.FileType;
 import com.github._1c_syntax.bsl.languageserver.context.DocumentContentUnavailableException;
 import com.github._1c_syntax.bsl.languageserver.context.ServerContextProvider;
 import com.github._1c_syntax.bsl.languageserver.context.symbol.KeywordSymbol;
@@ -100,22 +101,20 @@ public class KeywordReferenceFinder implements ReferenceFinder {
       return Optional.empty();
     }
 
-    var lang = configuration.getLanguage();
+    return describeKeyword(terminal, documentContext.getFileType())
+      .map(symbol -> Reference.of(documentContext.getSymbolTree().getModule(), symbol,
+        new Location(uri.toString(), symbol.getSelectionRange())));
+  }
+
+  public Optional<KeywordSymbol> findKeyword(TerminalNode terminal, FileType fileType) {
+    return isKeywordToken(terminal) ? describeKeyword(terminal, fileType) : Optional.empty();
+  }
+
+  private Optional<KeywordSymbol> describeKeyword(TerminalNode terminal, FileType fileType) {
     var parentContext = findKeywordParentContext(terminal);
-    var descriptionOpt = globalScopeProvider.findKeywordDescription(
-      terminal.getText(), lang, parentContext, documentContext.getFileType());
-    if (descriptionOpt.isEmpty()) {
-      return Optional.empty();
-    }
-
-    var selectionRange = Ranges.create(terminal);
-    var keywordSymbol = new KeywordSymbol(terminal.getText(), descriptionOpt.get(), selectionRange);
-
-    return Optional.of(Reference.of(
-      documentContext.getSymbolTree().getModule(),
-      keywordSymbol,
-      new Location(uri.toString(), selectionRange)
-    ));
+    return globalScopeProvider.findKeywordDescription(terminal.getText(), configuration.getLanguage(),
+        parentContext, fileType)
+      .map(description -> new KeywordSymbol(terminal.getText(), description, Ranges.create(terminal)));
   }
 
   /**

@@ -1,0 +1,22 @@
+# Changelog
+
+Основные изменения форка `bsl-language-server-sqlite` относительно базового `1c-syntax/bsl-language-server` (`v1.1.0-rc.9`).
+
+## [0.2.30] - 2026-12-04
+- Репозиторий и артефакт переименованы в `bsl-language-server-sqlite` / `bslls-sqlite.jar`.
+- Добавлены обновленный `README.md`, запись в `AUTHORS.md` и релизный `CHANGELOG.md`.
+
+## [0.2.29] - 2026-12-03
+- Серверный режим получил `fast-restore` + `expectedSnapshot`, in-place ACID WAL дельты без копирования SQLite и без двойного `PRAGMA quick_check`, O(1) отсечение неподключенных не-BSL файлов.
+- При освобождении рабочей области (`completeRelease`) добавлен возврат памяти кучи до перехода в статус `absent`.
+
+## [0.2.28] - 2026-12-03
+- Явные CLI-флаги `--hub-external-roots`, `--hub-workspace-root`, `--hub-cache-root`, `--hub-control-token-file` без зависимости от `BSL_HUB_*` env.
+- Ускорение холодной индексации ERP (единый `Lease` обхода, параллельное хэширование релевантных файлов, пропуск `OScriptLibraryScanner` без `.os`, `PRAGMA journal_mode=OFF` при заливке с возвратом `WAL` перед публикацией).
+- Полноценная O(1) in-place WAL-дельта (`add`/`modify`/`delete`), lock-free трекер прогресса `IndexBuildProgress`, исправлено чтение управляемых форм CF (`Form.xml`).
+
+## [0.2.26] - 2026-12-02
+- Оптимизация памяти и холодного старта ERP: ленивая загрузка `FormData` (bounded Caffeine), пропуск `XDTOPackage`, замена неограниченных интернеров, ленивая регистрация форм в `TypeRegistry`, work-stealing планировщик, пакетная запись SQLite по 500 документов.
+
+## [0.2.2] - [0.2.25]
+- Реализован персистентный SQLite-кэш индексов (формат 8) с каталогом метаданных, ссылками, `call_hierarchy`, `type_info`, `symbol_text`, `global_member_info`, `.verified`-маркерами и управляемым MCP API `/_hub/v1` для `BSLHub`.

@@ -22,8 +22,10 @@
 package com.github._1c_syntax.bsl.languageserver.types.registry;
 
 import com.github._1c_syntax.bsl.languageserver.infrastructure.WorkspaceScope;
+import com.github._1c_syntax.bsl.languageserver.references.model.ReferenceDatabase;
 import com.github._1c_syntax.bsl.mdo.Document;
 import com.github._1c_syntax.bsl.mdo.MD;
+import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Component;
 
 import java.util.Collections;
@@ -50,6 +52,11 @@ import java.util.concurrent.atomic.AtomicReference;
 @Component
 @WorkspaceScope
 public class RecorderIndex {
+  private volatile @Nullable ReferenceDatabase snapshot;
+
+  void useSnapshot(ReferenceDatabase database) {
+    snapshot = database;
+  }
 
   /**
    * mdoRef регистра → имена документов-регистраторов в порядке обхода конфигурации.
@@ -85,7 +92,18 @@ public class RecorderIndex {
    * @return имена документов; пусто — регистр независимый либо движений в него никто не пишет.
    */
   public List<String> recordersOf(String registerMdoRef) {
+    var database = snapshot;
+    if (database != null) {
+      var cached = database.metadataRecorders(registerMdoRef);
+      if (cached.isPresent()) {
+        return cached.get();
+      }
+    }
     return recordersByRegister.get().getOrDefault(registerMdoRef, List.of());
+  }
+
+  public Map<String, List<String>> snapshot() {
+    return recordersByRegister.get();
   }
 
   private static void indexDocument(Document document, Map<String, Set<String>> sink) {

@@ -152,7 +152,7 @@ public class PlatformMethodCallInlayHintCollector {
       .map(TypeService.TypedMember::descriptor)
       .filter(m -> m.kind() == MemberKind.METHOD)
       // Source-defined методы покрывает SourceDefinedMethodCallInlayHintCollector.
-      .filter(m -> m.sourceSymbol() == null)
+      .filter(m -> !m.hasSourceSymbol())
       .orElse(null);
     if (member == null || member.signatures().isEmpty()) {
       return;
