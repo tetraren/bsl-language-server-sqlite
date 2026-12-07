@@ -137,7 +137,9 @@ public class TypeInfoTool {
       }
 
       workspace.prepareTypeServices(fileType);
-      var typeRef = typeService.resolve(typeName, fileType).orElse(null);
+      var typeRef = typeService.resolve(typeName, fileType)
+        .or(() -> typeName.indexOf('.') < 0 ? typeService.resolveGenericByPrefix(typeName, fileType) : Optional.empty())
+        .orElse(null);
       if (typeRef == null) {
         snapshotTypes.rememberMissing(workspace, typeName, fileType);
         throw unknownType(typeName);

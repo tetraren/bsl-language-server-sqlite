@@ -597,6 +597,17 @@ public class TypeRegistry {
   }
 
   /**
+   * Найти платформенный generic-тип по префиксу-семейству с учётом видимости в {@code fileType}.
+   *
+   * @param prefix   начальная часть qualifiedName до точки-плейсхолдера.
+   * @param fileType тип файла-потребителя.
+   * @return TypeRef generic-типа или {@link Optional#empty()}, если не зарегистрирован или не видим.
+   */
+  public Optional<TypeRef> resolveGenericByPrefix(String prefix, FileType fileType) {
+    return resolveGenericByPrefix(prefix).filter(ref -> isVisibleIn(ref, fileType));
+  }
+
+  /**
    * Передаёт семейства, к которым относится имя типа: части имени до каждого плейсхолдера.
    *
    * @param key    имя типа в нижнем регистре.
@@ -1669,6 +1680,13 @@ public class TypeRegistry {
     }
     var en = TypeRef.specialize(enRef, enBindings).qualifiedName();
     putDisplayName(specializedRef, BilingualString.of(specializedRef.qualifiedName(), en));
+    if (!en.equalsIgnoreCase(specializedRef.qualifiedName())
+      && aliasIndex.putIfAbsent(new NameKey(en), specializedRef) == null) {
+      var recorder = activeFormRecorder.get();
+      if (recorder != null) {
+        recorder.recordAlias(en);
+      }
+    }
   }
 
   /**

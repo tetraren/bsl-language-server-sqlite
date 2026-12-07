@@ -276,9 +276,10 @@ public class McpWorkspaceBootstrap {
   }
 
   ServerContext indexManaged(Path root, URI uri, String name, Path cache, HubWorkspaceService.Prepare request,
-                             @Nullable IndexBuildProgress progress, @Nullable Path previousVerified)
+                             @Nullable IndexBuildProgress progress, @Nullable Path previousVerified,
+                             @Nullable Path platformHelpPath)
     throws IOException {
-    var context = addManagedContext(uri, name, cache, request, progress);
+    var context = addManagedContext(uri, name, cache, request, progress, platformHelpPath);
     try (var ignored = WorkspaceContextHolder.forUri(uri)) {
       var delta = request.delta();
       if (delta != null && context.populateManagedDelta(root, delta)) {
@@ -289,7 +290,7 @@ public class McpWorkspaceBootstrap {
       // A rejected draft may contain copied declarations or restored catalog state.
       // Recreate the workspace scope before opening the normal full build.
       removeManaged(uri);
-      context = addManagedContext(uri, name, cache, request, progress);
+      context = addManagedContext(uri, name, cache, request, progress, platformHelpPath);
     }
     try (var ignored = WorkspaceContextHolder.forUri(uri)) {
       context.populatePersistent(root, previousVerified, request.trustExisting(), request.expectedSnapshot());
@@ -300,13 +301,16 @@ public class McpWorkspaceBootstrap {
   }
 
   private ServerContext addManagedContext(URI uri, String name, Path cache, HubWorkspaceService.Prepare request,
-                                          @Nullable IndexBuildProgress progress) {
+                                          @Nullable IndexBuildProgress progress, @Nullable Path platformHelpPath) {
     var context = serverContextProvider.addWorkspace(uri, name);
     context.setBuildProgress(progress);
     try (var ignored = WorkspaceContextHolder.forUri(uri)) {
       context.configureManagedSnapshot(cache, request.publishedVersion(), request.sealedTree());
       if (WorkspaceInput.forWorkspace(Path.of(uri)) == null) {
         configuration.update(new File(""));
+      }
+      if (platformHelpPath != null) {
+        configuration.getV8PlatformOptions().setBinPath(platformHelpPath);
       }
     }
     return context;

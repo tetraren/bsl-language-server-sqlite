@@ -59,62 +59,1524 @@
   },
   {
     "kind": "TYPE",
+    "name": "РегистрСведенийЗапись.<Имя регистра сведений>",
+    "nameEn": "InformationRegisterRecord.<Information register name>",
+    "description": "Запись регистра сведений.",
+    "members": [
+      {
+        "name": "Период",
+        "nameRu": "Период",
+        "nameEn": "Period",
+        "kind": "PROPERTY",
+        "returnType": "Дата",
+        "description": "Содержит дату и время записи периодического регистра сведений."
+      },
+      {
+        "name": "Регистратор",
+        "nameRu": "Регистратор",
+        "nameEn": "Recorder",
+        "kind": "PROPERTY",
+        "returnType": "ДокументСсылка.<Имя документа>",
+        "description": "Содержит документ, внесший запись регистра сведений."
+      },
+      {
+        "name": "НомерСтроки",
+        "nameRu": "НомерСтроки",
+        "nameEn": "LineNumber",
+        "kind": "PROPERTY",
+        "returnType": "Число",
+        "description": "Содержит номер строки записи в наборе записей регистра сведений."
+      },
+      {
+        "name": "Активность",
+        "nameRu": "Активность",
+        "nameEn": "Active",
+        "kind": "PROPERTY",
+        "returnType": "Булево",
+        "description": "Признак активности записи регистра сведений, подчинённого регистратору."
+      },
+      {
+        "name": "<Имя измерения>",
+        "nameRu": "<Имя измерения>",
+        "nameEn": "<Dimension name>",
+        "kind": "PROPERTY",
+        "generic": true,
+        "returnType": "Произвольный",
+        "description": "Измерение регистра сведений."
+      },
+      {
+        "name": "<Имя ресурса>",
+        "nameRu": "<Имя ресурса>",
+        "nameEn": "<Resource name>",
+        "kind": "PROPERTY",
+        "generic": true,
+        "returnType": "Произвольный",
+        "description": "Ресурс регистра сведений."
+      },
+      {
+        "name": "<Имя реквизита>",
+        "nameRu": "<Имя реквизита>",
+        "nameEn": "<Attribute name>",
+        "kind": "PROPERTY",
+        "generic": true,
+        "returnType": "Произвольный",
+        "description": "Реквизит регистра сведений."
+      }
+    ]
+  },
+  {
+    "kind": "TYPE",
+    "name": "РегистрСведенийМенеджерЗаписи.<Имя регистра сведений>",
+    "nameEn": "InformationRegisterRecordManager.<Information register name>",
+    "description": "Менеджер записи регистра сведений — предназначен для чтения, изменения и удаления одной записи регистра.",
+    "members": [
+      {
+        "name": "Период",
+        "nameRu": "Период",
+        "nameEn": "Period",
+        "kind": "PROPERTY",
+        "returnType": "Дата",
+        "description": "Содержит дату и время записи периодического регистра сведений."
+      },
+      {
+        "name": "Регистратор",
+        "nameRu": "Регистратор",
+        "nameEn": "Recorder",
+        "kind": "PROPERTY",
+        "returnType": "ДокументСсылка.<Имя документа>",
+        "description": "Содержит документ, внесший запись регистра сведений."
+      },
+      {
+        "name": "НомерСтроки",
+        "nameRu": "НомерСтроки",
+        "nameEn": "LineNumber",
+        "kind": "PROPERTY",
+        "returnType": "Число",
+        "description": "Содержит номер строки записи в наборе записей регистра сведений."
+      },
+      {
+        "name": "Активность",
+        "nameRu": "Активность",
+        "nameEn": "Active",
+        "kind": "PROPERTY",
+        "returnType": "Булево",
+        "description": "Признак активности записи регистра сведений."
+      },
+      {
+        "name": "ДополнительныеСвойства",
+        "nameRu": "ДополнительныеСвойства",
+        "nameEn": "AdditionalProperties",
+        "kind": "PROPERTY",
+        "returnType": "Структура",
+        "accessMode": "READ",
+        "description": "Структура дополнительных свойств, передаваемых в обработчики событий записи."
+      },
+      {
+        "name": "ОбменДанными",
+        "nameRu": "ОбменДанными",
+        "nameEn": "DataExchange",
+        "kind": "PROPERTY",
+        "returnType": "ПараметрыОбменаДанными",
+        "accessMode": "READ",
+        "description": "Параметры обмена данными для записи регистра сведений."
+      },
+      {
+        "name": "<Имя измерения>",
+        "nameRu": "<Имя измерения>",
+        "nameEn": "<Dimension name>",
+        "kind": "PROPERTY",
+        "generic": true,
+        "returnType": "Произвольный",
+        "description": "Измерение регистра сведений."
+      },
+      {
+        "name": "<Имя ресурса>",
+        "nameRu": "<Имя ресурса>",
+        "nameEn": "<Resource name>",
+        "kind": "PROPERTY",
+        "generic": true,
+        "returnType": "Произвольный",
+        "description": "Ресурс регистра сведений."
+      },
+      {
+        "name": "<Имя реквизита>",
+        "nameRu": "<Имя реквизита>",
+        "nameEn": "<Attribute name>",
+        "kind": "PROPERTY",
+        "generic": true,
+        "returnType": "Произвольный",
+        "description": "Реквизит регистра сведений."
+      },
+      {
+        "name": "Прочитать",
+        "nameRu": "Прочитать",
+        "nameEn": "Read",
+        "kind": "METHOD",
+        "description": "Считывает запись регистра сведений из информационной базы по значениям ключевых полей.",
+        "signatures": [
+          {
+            "parameters": []
+          }
+        ]
+      },
+      {
+        "name": "Записать",
+        "nameRu": "Записать",
+        "nameEn": "Write",
+        "kind": "METHOD",
+        "description": "Записывает запись регистра сведений в информационную базу.",
+        "signatures": [
+          {
+            "parameters": [
+              {
+                "name": "Замещать",
+                "nameRu": "Замещать",
+                "nameEn": "Replace",
+                "optional": true,
+                "types": [
+                  "Булево"
+                ],
+                "defaultValue": "Истина",
+                "description": "Определяет необходимость замещения существующей записи."
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "Удалить",
+        "nameRu": "Удалить",
+        "nameEn": "Delete",
+        "kind": "METHOD",
+        "description": "Удаляет запись регистра сведений из информационной базы.",
+        "signatures": [
+          {
+            "parameters": []
+          }
+        ]
+      },
+      {
+        "name": "Выбран",
+        "nameRu": "Выбран",
+        "nameEn": "Selected",
+        "kind": "METHOD",
+        "returnType": "Булево",
+        "description": "Возвращает признак того, что запись была успешно прочитана из базы.",
+        "signatures": [
+          {
+            "parameters": []
+          }
+        ]
+      },
+      {
+        "name": "Модифицированность",
+        "nameRu": "Модифицированность",
+        "nameEn": "Modified",
+        "kind": "METHOD",
+        "returnType": "Булево",
+        "description": "Возвращает признак модифицированности записи.",
+        "signatures": [
+          {
+            "parameters": []
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "kind": "TYPE",
+    "name": "РегистрСведенийНаборЗаписей.<Имя регистра сведений>",
+    "nameEn": "InformationRegisterRecordSet.<Information register name>",
+    "description": "Коллекция записей регистра сведений.",
+    "supportsForEach": true,
+    "supportsIndexAccess": true,
+    "elementTypes": [
+      "РегистрСведенийЗапись.<Имя регистра сведений>"
+    ],
+    "members": [
+      {
+        "name": "Отбор",
+        "nameRu": "Отбор",
+        "nameEn": "Filter",
+        "kind": "PROPERTY",
+        "returnType": "Отбор",
+        "accessMode": "READ",
+        "description": "Отбор набора записей регистра сведений."
+      },
+      {
+        "name": "ДополнительныеСвойства",
+        "nameRu": "ДополнительныеСвойства",
+        "nameEn": "AdditionalProperties",
+        "kind": "PROPERTY",
+        "returnType": "Структура",
+        "accessMode": "READ",
+        "description": "Структура дополнительных свойств набора записей."
+      },
+      {
+        "name": "ОбменДанными",
+        "nameRu": "ОбменДанными",
+        "nameEn": "DataExchange",
+        "kind": "PROPERTY",
+        "returnType": "ПараметрыОбменаДанными",
+        "accessMode": "READ",
+        "description": "Параметры обмена данными для набора записей."
+      },
+      {
+        "name": "Добавить",
+        "nameRu": "Добавить",
+        "nameEn": "Add",
+        "kind": "METHOD",
+        "returnType": "РегистрСведенийЗапись.<Имя регистра сведений>",
+        "description": "Добавляет новую запись в набор записей регистра сведений.",
+        "signatures": [
+          {
+            "parameters": []
+          }
+        ]
+      },
+      {
+        "name": "Вставить",
+        "nameRu": "Вставить",
+        "nameEn": "Insert",
+        "kind": "METHOD",
+        "returnType": "РегистрСведенийЗапись.<Имя регистра сведений>",
+        "description": "Вставляет новую запись в набор на указанную позицию.",
+        "signatures": [
+          {
+            "parameters": [
+              {
+                "name": "Индекс",
+                "nameRu": "Индекс",
+                "nameEn": "Index",
+                "types": [
+                  "Число"
+                ],
+                "description": "Индекс позиции, на которую надо вставить новую запись."
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "Получить",
+        "nameRu": "Получить",
+        "nameEn": "Get",
+        "kind": "METHOD",
+        "returnType": "РегистрСведенийЗапись.<Имя регистра сведений>",
+        "description": "Получает запись из набора по индексу.",
+        "signatures": [
+          {
+            "parameters": [
+              {
+                "name": "Индекс",
+                "nameRu": "Индекс",
+                "nameEn": "Index",
+                "types": [
+                  "Число"
+                ],
+                "description": "Индекс получаемой записи."
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "Количество",
+        "nameRu": "Количество",
+        "nameEn": "Count",
+        "kind": "METHOD",
+        "returnType": "Число",
+        "description": "Возвращает количество записей в наборе.",
+        "signatures": [
+          {
+            "parameters": []
+          }
+        ]
+      },
+      {
+        "name": "Очистить",
+        "nameRu": "Очистить",
+        "nameEn": "Clear",
+        "kind": "METHOD",
+        "description": "Удаляет все записи из набора.",
+        "signatures": [
+          {
+            "parameters": []
+          }
+        ]
+      },
+      {
+        "name": "Удалить",
+        "nameRu": "Удалить",
+        "nameEn": "Delete",
+        "kind": "METHOD",
+        "description": "Удаляет запись из набора по индексу или значению.",
+        "signatures": [
+          {
+            "parameters": [
+              {
+                "name": "Запись",
+                "nameRu": "Запись",
+                "nameEn": "Record",
+                "types": [
+                  "Число",
+                  "РегистрСведенийЗапись.<Имя регистра сведений>"
+                ],
+                "description": "Индекс записи либо сама запись."
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "Прочитать",
+        "nameRu": "Прочитать",
+        "nameEn": "Read",
+        "kind": "METHOD",
+        "description": "Считывает набор записей из информационной базы в соответствии с отбором.",
+        "signatures": [
+          {
+            "parameters": []
+          }
+        ]
+      },
+      {
+        "name": "Записать",
+        "nameRu": "Записать",
+        "nameEn": "Write",
+        "kind": "METHOD",
+        "description": "Записывает набор записей регистра сведений в информационную базу.",
+        "signatures": [
+          {
+            "parameters": [
+              {
+                "name": "Замещать",
+                "nameRu": "Замещать",
+                "nameEn": "Replace",
+                "optional": true,
+                "types": [
+                  "Булево"
+                ],
+                "defaultValue": "Истина",
+                "description": "Определяет необходимость замещения существующих записей, соответствующих отбору."
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "Выгрузить",
+        "nameRu": "Выгрузить",
+        "nameEn": "Unload",
+        "kind": "METHOD",
+        "returnType": "ТаблицаЗначений",
+        "description": "Создаёт таблицу значений и копирует в неё записи набора.",
+        "signatures": [
+          {
+            "parameters": []
+          }
+        ]
+      },
+      {
+        "name": "Загрузить",
+        "nameRu": "Загрузить",
+        "nameEn": "Load",
+        "kind": "METHOD",
+        "description": "Загружает записи в набор из таблицы значений.",
+        "signatures": [
+          {
+            "parameters": [
+              {
+                "name": "Таблица",
+                "nameRu": "Таблица",
+                "nameEn": "Table",
+                "types": [
+                  "ТаблицаЗначений"
+                ],
+                "description": "Таблица значений с записями для загрузки."
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "Выбран",
+        "nameRu": "Выбран",
+        "nameEn": "Selected",
+        "kind": "METHOD",
+        "returnType": "Булево",
+        "description": "Возвращает признак того, что набор записей был прочитан.",
+        "signatures": [
+          {
+            "parameters": []
+          }
+        ]
+      },
+      {
+        "name": "Модифицированность",
+        "nameRu": "Модифицированность",
+        "nameEn": "Modified",
+        "kind": "METHOD",
+        "returnType": "Булево",
+        "description": "Возвращает признак модифицированности набора записей.",
+        "signatures": [
+          {
+            "parameters": []
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "kind": "TYPE",
+    "name": "РегистрСведенийВыборка.<Имя регистра сведений>",
+    "nameEn": "InformationRegisterSelection.<Information register name>",
+    "description": "Выборка записей регистра сведений.",
+    "members": [
+      {
+        "name": "Период",
+        "nameRu": "Период",
+        "nameEn": "Period",
+        "kind": "PROPERTY",
+        "returnType": "Дата",
+        "accessMode": "READ",
+        "description": "Содержит дату и время записи периодического регистра сведений."
+      },
+      {
+        "name": "Регистратор",
+        "nameRu": "Регистратор",
+        "nameEn": "Recorder",
+        "kind": "PROPERTY",
+        "returnType": "ДокументСсылка.<Имя документа>",
+        "accessMode": "READ",
+        "description": "Содержит документ, внесший запись регистра сведений."
+      },
+      {
+        "name": "НомерСтроки",
+        "nameRu": "НомерСтроки",
+        "nameEn": "LineNumber",
+        "kind": "PROPERTY",
+        "returnType": "Число",
+        "accessMode": "READ",
+        "description": "Содержит номер строки записи в наборе записей."
+      },
+      {
+        "name": "Активность",
+        "nameRu": "Активность",
+        "nameEn": "Active",
+        "kind": "PROPERTY",
+        "returnType": "Булево",
+        "accessMode": "READ",
+        "description": "Признак активности записи."
+      },
+      {
+        "name": "<Имя измерения>",
+        "nameRu": "<Имя измерения>",
+        "nameEn": "<Dimension name>",
+        "kind": "PROPERTY",
+        "generic": true,
+        "accessMode": "READ",
+        "returnType": "Произвольный",
+        "description": "Измерение регистра сведений."
+      },
+      {
+        "name": "<Имя ресурса>",
+        "nameRu": "<Имя ресурса>",
+        "nameEn": "<Resource name>",
+        "kind": "PROPERTY",
+        "generic": true,
+        "accessMode": "READ",
+        "returnType": "Произвольный",
+        "description": "Ресурс регистра сведений."
+      },
+      {
+        "name": "<Имя реквизита>",
+        "nameRu": "<Имя реквизита>",
+        "nameEn": "<Attribute name>",
+        "kind": "PROPERTY",
+        "generic": true,
+        "accessMode": "READ",
+        "returnType": "Произвольный",
+        "description": "Реквизит регистра сведений."
+      },
+      {
+        "name": "Следующий",
+        "nameRu": "Следующий",
+        "nameEn": "Next",
+        "kind": "METHOD",
+        "returnType": "Булево",
+        "description": "Переходит к следующей записи выборки.",
+        "signatures": [
+          {
+            "parameters": []
+          }
+        ]
+      },
+      {
+        "name": "Сбросить",
+        "nameRu": "Сбросить",
+        "nameEn": "Reset",
+        "kind": "METHOD",
+        "description": "Устанавливает выборку в исходное состояние.",
+        "signatures": [
+          {
+            "parameters": []
+          }
+        ]
+      },
+      {
+        "name": "ПолучитьМенеджерЗаписи",
+        "nameRu": "ПолучитьМенеджерЗаписи",
+        "nameEn": "GetRecordManager",
+        "kind": "METHOD",
+        "returnType": "РегистрСведенийМенеджерЗаписи.<Имя регистра сведений>",
+        "description": "Возвращает менеджер записи для текущей записи выборки.",
+        "signatures": [
+          {
+            "parameters": []
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "kind": "TYPE",
     "name": "РегистрСведенийКлючЗаписи.<Имя регистра сведений>",
+    "nameEn": "InformationRegisterRecordKey.<Information register name>",
     "description": "Ключ записи регистра сведений — набор значений измерений, однозначно определяющий запись.",
-    "members": []
+    "members": [
+      {
+        "name": "Период",
+        "nameRu": "Период",
+        "nameEn": "Period",
+        "kind": "PROPERTY",
+        "returnType": "Дата",
+        "accessMode": "READ",
+        "description": "Содержит дату и время записи периодического регистра сведений."
+      },
+      {
+        "name": "Регистратор",
+        "nameRu": "Регистратор",
+        "nameEn": "Recorder",
+        "kind": "PROPERTY",
+        "returnType": "ДокументСсылка.<Имя документа>",
+        "accessMode": "READ",
+        "description": "Содержит документ, внесший запись регистра сведений."
+      },
+      {
+        "name": "НомерСтроки",
+        "nameRu": "НомерСтроки",
+        "nameEn": "LineNumber",
+        "kind": "PROPERTY",
+        "returnType": "Число",
+        "accessMode": "READ",
+        "description": "Содержит номер строки записи."
+      },
+      {
+        "name": "<Имя измерения>",
+        "nameRu": "<Имя измерения>",
+        "nameEn": "<Dimension name>",
+        "kind": "PROPERTY",
+        "generic": true,
+        "accessMode": "READ",
+        "returnType": "Произвольный",
+        "description": "Измерение регистра сведений."
+      }
+    ]
+  },
+  {
+    "kind": "TYPE",
+    "name": "РегистрыСведенийМенеджер",
+    "nameEn": "InformationRegistersManager",
+    "description": "Менеджер коллекции регистров сведений.",
+    "members": [
+      {
+        "name": "<Имя регистра сведений>",
+        "nameRu": "<Имя регистра сведений>",
+        "nameEn": "<Information register name>",
+        "kind": "PROPERTY",
+        "generic": true,
+        "accessMode": "READ",
+        "returnType": "РегистрСведенийМенеджер.<Имя регистра сведений>",
+        "description": "Менеджер конкретного регистра сведений."
+      }
+    ]
   },
   {
     "kind": "TYPE",
     "name": "РегистрНакопленияЗапись.<Имя регистра накопления>",
+    "nameEn": "AccumulationRegisterRecord.<Accumulation register name>",
     "description": "Запись регистра накопления.",
     "members": [
       {
         "name": "Регистратор",
+        "nameRu": "Регистратор",
+        "nameEn": "Recorder",
         "kind": "PROPERTY",
         "returnType": "ДокументСсылка.<Имя документа>",
         "description": "Содержит документ, внесший запись регистра накопления."
       },
       {
         "name": "Период",
+        "nameRu": "Период",
+        "nameEn": "Period",
         "kind": "PROPERTY",
         "returnType": "Дата",
         "description": "Содержит дату и время записи регистра накопления."
+      },
+      {
+        "name": "НомерСтроки",
+        "nameRu": "НомерСтроки",
+        "nameEn": "LineNumber",
+        "kind": "PROPERTY",
+        "returnType": "Число",
+        "description": "Содержит номер строки записи в наборе записей регистра накопления."
+      },
+      {
+        "name": "Активность",
+        "nameRu": "Активность",
+        "nameEn": "Active",
+        "kind": "PROPERTY",
+        "returnType": "Булево",
+        "description": "Признак активности записи регистра накопления."
+      },
+      {
+        "name": "ВидДвижения",
+        "nameRu": "ВидДвижения",
+        "nameEn": "RecordType",
+        "kind": "PROPERTY",
+        "returnType": "ВидДвиженияНакопления",
+        "description": "Вид движения регистра накопления (Приход или Расход)."
+      },
+      {
+        "name": "<Имя измерения>",
+        "nameRu": "<Имя измерения>",
+        "nameEn": "<Dimension name>",
+        "kind": "PROPERTY",
+        "generic": true,
+        "returnType": "Произвольный",
+        "description": "Измерение регистра накопления."
+      },
+      {
+        "name": "<Имя ресурса>",
+        "nameRu": "<Имя ресурса>",
+        "nameEn": "<Resource name>",
+        "kind": "PROPERTY",
+        "generic": true,
+        "returnType": "Произвольный",
+        "description": "Ресурс регистра накопления."
+      },
+      {
+        "name": "<Имя реквизита>",
+        "nameRu": "<Имя реквизита>",
+        "nameEn": "<Attribute name>",
+        "kind": "PROPERTY",
+        "generic": true,
+        "returnType": "Произвольный",
+        "description": "Реквизит регистра накопления."
+      }
+    ]
+  },
+  {
+    "kind": "TYPE",
+    "name": "РегистрНакопленияНаборЗаписей.<Имя регистра накопления>",
+    "nameEn": "AccumulationRegisterRecordSet.<Accumulation register name>",
+    "description": "Коллекция записей регистра накопления.",
+    "supportsForEach": true,
+    "supportsIndexAccess": true,
+    "elementTypes": [
+      "РегистрНакопленияЗапись.<Имя регистра накопления>"
+    ],
+    "members": [
+      {
+        "name": "Отбор",
+        "nameRu": "Отбор",
+        "nameEn": "Filter",
+        "kind": "PROPERTY",
+        "returnType": "Отбор",
+        "accessMode": "READ",
+        "description": "Отбор набора записей регистра накопления."
+      },
+      {
+        "name": "ДополнительныеСвойства",
+        "nameRu": "ДополнительныеСвойства",
+        "nameEn": "AdditionalProperties",
+        "kind": "PROPERTY",
+        "returnType": "Структура",
+        "accessMode": "READ",
+        "description": "Структура дополнительных свойств набора записей."
+      },
+      {
+        "name": "ОбменДанными",
+        "nameRu": "ОбменДанными",
+        "nameEn": "DataExchange",
+        "kind": "PROPERTY",
+        "returnType": "ПараметрыОбменаДанными",
+        "accessMode": "READ",
+        "description": "Параметры обмена данными для набора записей."
+      },
+      {
+        "name": "Добавить",
+        "nameRu": "Добавить",
+        "nameEn": "Add",
+        "kind": "METHOD",
+        "returnType": "РегистрНакопленияЗапись.<Имя регистра накопления>",
+        "description": "Добавляет новую запись в набор записей регистра накопления.",
+        "signatures": [
+          {
+            "parameters": []
+          }
+        ]
+      },
+      {
+        "name": "Вставить",
+        "nameRu": "Вставить",
+        "nameEn": "Insert",
+        "kind": "METHOD",
+        "returnType": "РегистрНакопленияЗапись.<Имя регистра накопления>",
+        "description": "Вставляет новую запись в набор на указанную позицию.",
+        "signatures": [
+          {
+            "parameters": [
+              {
+                "name": "Индекс",
+                "nameRu": "Индекс",
+                "nameEn": "Index",
+                "types": [
+                  "Число"
+                ],
+                "description": "Индекс позиции, на которую надо вставить новую запись."
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "Получить",
+        "nameRu": "Получить",
+        "nameEn": "Get",
+        "kind": "METHOD",
+        "returnType": "РегистрНакопленияЗапись.<Имя регистра накопления>",
+        "description": "Получает запись из набора по индексу.",
+        "signatures": [
+          {
+            "parameters": [
+              {
+                "name": "Индекс",
+                "nameRu": "Индекс",
+                "nameEn": "Index",
+                "types": [
+                  "Число"
+                ],
+                "description": "Индекс получаемой записи."
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "Количество",
+        "nameRu": "Количество",
+        "nameEn": "Count",
+        "kind": "METHOD",
+        "returnType": "Число",
+        "description": "Возвращает количество записей в наборе.",
+        "signatures": [
+          {
+            "parameters": []
+          }
+        ]
+      },
+      {
+        "name": "Очистить",
+        "nameRu": "Очистить",
+        "nameEn": "Clear",
+        "kind": "METHOD",
+        "description": "Удаляет все записи из набора.",
+        "signatures": [
+          {
+            "parameters": []
+          }
+        ]
+      },
+      {
+        "name": "Удалить",
+        "nameRu": "Удалить",
+        "nameEn": "Delete",
+        "kind": "METHOD",
+        "description": "Удаляет запись из набора по индексу или значению.",
+        "signatures": [
+          {
+            "parameters": [
+              {
+                "name": "Запись",
+                "nameRu": "Запись",
+                "nameEn": "Record",
+                "types": [
+                  "Число",
+                  "РегистрНакопленияЗапись.<Имя регистра накопления>"
+                ],
+                "description": "Индекс записи либо сама запись."
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "Прочитать",
+        "nameRu": "Прочитать",
+        "nameEn": "Read",
+        "kind": "METHOD",
+        "description": "Считывает набор записей из информационной базы.",
+        "signatures": [
+          {
+            "parameters": []
+          }
+        ]
+      },
+      {
+        "name": "Записать",
+        "nameRu": "Записать",
+        "nameEn": "Write",
+        "kind": "METHOD",
+        "description": "Записывает набор записей регистра накопления в информационную базу.",
+        "signatures": [
+          {
+            "parameters": [
+              {
+                "name": "Замещать",
+                "nameRu": "Замещать",
+                "nameEn": "Replace",
+                "optional": true,
+                "types": [
+                  "Булево"
+                ],
+                "defaultValue": "Истина",
+                "description": "Определяет необходимость замещения существующих записей."
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "Выгрузить",
+        "nameRu": "Выгрузить",
+        "nameEn": "Unload",
+        "kind": "METHOD",
+        "returnType": "ТаблицаЗначений",
+        "description": "Создаёт таблицу значений и копирует в неё записи набора.",
+        "signatures": [
+          {
+            "parameters": []
+          }
+        ]
+      },
+      {
+        "name": "Загрузить",
+        "nameRu": "Загрузить",
+        "nameEn": "Load",
+        "kind": "METHOD",
+        "description": "Загружает записи в набор из таблицы значений.",
+        "signatures": [
+          {
+            "parameters": [
+              {
+                "name": "Таблица",
+                "nameRu": "Таблица",
+                "nameEn": "Table",
+                "types": [
+                  "ТаблицаЗначений"
+                ],
+                "description": "Таблица значений с записями для загрузки."
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "Выбран",
+        "nameRu": "Выбран",
+        "nameEn": "Selected",
+        "kind": "METHOD",
+        "returnType": "Булево",
+        "description": "Возвращает признак того, что набор записей был прочитан.",
+        "signatures": [
+          {
+            "parameters": []
+          }
+        ]
+      },
+      {
+        "name": "Модифицированность",
+        "nameRu": "Модифицированность",
+        "nameEn": "Modified",
+        "kind": "METHOD",
+        "returnType": "Булево",
+        "description": "Возвращает признак модифицированности набора записей.",
+        "signatures": [
+          {
+            "parameters": []
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "kind": "TYPE",
+    "name": "РегистрНакопленияМенеджер.<Имя регистра накопления>",
+    "nameEn": "AccumulationRegisterManager.<Accumulation register name>",
+    "description": "Менеджер регистра накопления.",
+    "members": [
+      {
+        "name": "СоздатьНаборЗаписей",
+        "nameRu": "СоздатьНаборЗаписей",
+        "nameEn": "CreateRecordSet",
+        "kind": "METHOD",
+        "returnType": "РегистрНакопленияНаборЗаписей.<Имя регистра накопления>",
+        "description": "Создаёт набор записей регистра накопления.",
+        "signatures": [
+          {
+            "parameters": []
+          }
+        ]
+      },
+      {
+        "name": "СоздатьКлючЗаписи",
+        "nameRu": "СоздатьКлючЗаписи",
+        "nameEn": "CreateRecordKey",
+        "kind": "METHOD",
+        "returnType": "РегистрНакопленияКлючЗаписи.<Имя регистра накопления>",
+        "description": "Создаёт ключ записи регистра накопления.",
+        "signatures": [
+          {
+            "parameters": [
+              {
+                "name": "ЗначенияПолей",
+                "nameRu": "ЗначенияПолей",
+                "nameEn": "FieldValues",
+                "types": [
+                  "Структура"
+                ],
+                "description": "Структура значений ключевых полей записи."
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "Выбрать",
+        "nameRu": "Выбрать",
+        "nameEn": "Select",
+        "kind": "METHOD",
+        "returnType": "РегистрНакопленияВыборка.<Имя регистра накопления>",
+        "description": "Формирует выборку записей регистра накопления.",
+        "signatures": [
+          {
+            "parameters": [
+              {
+                "name": "НачалоПериода",
+                "nameRu": "НачалоПериода",
+                "nameEn": "BeginOfPeriod",
+                "optional": true,
+                "types": [
+                  "Дата",
+                  "МоментВремени",
+                  "Граница"
+                ],
+                "description": "Начало периода выборки."
+              },
+              {
+                "name": "КонецПериода",
+                "nameRu": "КонецПериода",
+                "nameEn": "EndOfPeriod",
+                "optional": true,
+                "types": [
+                  "Дата",
+                  "МоментВремени",
+                  "Граница"
+                ],
+                "description": "Конец периода выборки."
+              },
+              {
+                "name": "Отбор",
+                "nameRu": "Отбор",
+                "nameEn": "Filter",
+                "optional": true,
+                "types": [
+                  "Структура"
+                ],
+                "description": "Отбор выборки."
+              },
+              {
+                "name": "Порядок",
+                "nameRu": "Порядок",
+                "nameEn": "Order",
+                "optional": true,
+                "types": [
+                  "Строка"
+                ],
+                "description": "Порядок выборки."
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "ВыбратьПоРегистратору",
+        "nameRu": "ВыбратьПоРегистратору",
+        "nameEn": "SelectByRecorder",
+        "kind": "METHOD",
+        "returnType": "РегистрНакопленияВыборка.<Имя регистра накопления>",
+        "description": "Формирует выборку записей регистра накопления по регистратору.",
+        "signatures": [
+          {
+            "parameters": [
+              {
+                "name": "Регистратор",
+                "nameRu": "Регистратор",
+                "nameEn": "Recorder",
+                "types": [
+                  "ДокументСсылка.<Имя документа>"
+                ],
+                "description": "Документ, движения которого нужно выбрать."
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "Остатки",
+        "nameRu": "Остатки",
+        "nameEn": "Balance",
+        "kind": "METHOD",
+        "returnType": "ТаблицаЗначений",
+        "description": "Возвращает таблицу остатков регистра накопления.",
+        "signatures": [
+          {
+            "parameters": [
+              {
+                "name": "Граница",
+                "nameRu": "Граница",
+                "nameEn": "Boundary",
+                "optional": true,
+                "types": [
+                  "Дата",
+                  "МоментВремени",
+                  "Граница"
+                ],
+                "description": "Точка времени расчёта остатков."
+              },
+              {
+                "name": "Отбор",
+                "nameRu": "Отбор",
+                "nameEn": "Filter",
+                "optional": true,
+                "types": [
+                  "Структура"
+                ],
+                "description": "Отбор по измерениям."
+              },
+              {
+                "name": "Измерения",
+                "nameRu": "Измерения",
+                "nameEn": "Dimensions",
+                "optional": true,
+                "types": [
+                  "Строка"
+                ],
+                "description": "Список измерений через запятую."
+              },
+              {
+                "name": "Ресурсы",
+                "nameRu": "Ресурсы",
+                "nameEn": "Resources",
+                "optional": true,
+                "types": [
+                  "Строка"
+                ],
+                "description": "Список ресурсов через запятую."
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "Обороты",
+        "nameRu": "Обороты",
+        "nameEn": "Turnovers",
+        "kind": "METHOD",
+        "returnType": "ТаблицаЗначений",
+        "description": "Возвращает таблицу оборотов регистра накопления.",
+        "signatures": [
+          {
+            "parameters": [
+              {
+                "name": "НачалоПериода",
+                "nameRu": "НачалоПериода",
+                "nameEn": "BeginOfPeriod",
+                "optional": true,
+                "types": [
+                  "Дата",
+                  "МоментВремени",
+                  "Граница"
+                ],
+                "description": "Начало периода расчёта оборотов."
+              },
+              {
+                "name": "КонецПериода",
+                "nameRu": "КонецПериода",
+                "nameEn": "EndOfPeriod",
+                "optional": true,
+                "types": [
+                  "Дата",
+                  "МоментВремени",
+                  "Граница"
+                ],
+                "description": "Конец периода расчёта оборотов."
+              },
+              {
+                "name": "Отбор",
+                "nameRu": "Отбор",
+                "nameEn": "Filter",
+                "optional": true,
+                "types": [
+                  "Структура"
+                ],
+                "description": "Отбор по измерениям."
+              },
+              {
+                "name": "Измерения",
+                "nameRu": "Измерения",
+                "nameEn": "Dimensions",
+                "optional": true,
+                "types": [
+                  "Строка"
+                ],
+                "description": "Список измерений через запятую."
+              },
+              {
+                "name": "Ресурсы",
+                "nameRu": "Ресурсы",
+                "nameEn": "Resources",
+                "optional": true,
+                "types": [
+                  "Строка"
+                ],
+                "description": "Список ресурсов через запятую."
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "ОстаткиИОбороты",
+        "nameRu": "ОстаткиИОбороты",
+        "nameEn": "BalanceAndTurnovers",
+        "kind": "METHOD",
+        "returnType": "ТаблицаЗначений",
+        "description": "Возвращает таблицу остатков и оборотов регистра накопления.",
+        "signatures": [
+          {
+            "parameters": [
+              {
+                "name": "НачалоПериода",
+                "nameRu": "НачалоПериода",
+                "nameEn": "BeginOfPeriod",
+                "optional": true,
+                "types": [
+                  "Дата",
+                  "МоментВремени",
+                  "Граница"
+                ],
+                "description": "Начало периода."
+              },
+              {
+                "name": "КонецПериода",
+                "nameRu": "КонецПериода",
+                "nameEn": "EndOfPeriod",
+                "optional": true,
+                "types": [
+                  "Дата",
+                  "МоментВремени",
+                  "Граница"
+                ],
+                "description": "Конец периода."
+              },
+              {
+                "name": "Отбор",
+                "nameRu": "Отбор",
+                "nameEn": "Filter",
+                "optional": true,
+                "types": [
+                  "Структура"
+                ],
+                "description": "Отбор по измерениям."
+              },
+              {
+                "name": "Измерения",
+                "nameRu": "Измерения",
+                "nameEn": "Dimensions",
+                "optional": true,
+                "types": [
+                  "Строка"
+                ],
+                "description": "Список измерений через запятую."
+              },
+              {
+                "name": "Ресурсы",
+                "nameRu": "Ресурсы",
+                "nameEn": "Resources",
+                "optional": true,
+                "types": [
+                  "Строка"
+                ],
+                "description": "Список ресурсов через запятую."
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "kind": "TYPE",
+    "name": "РегистрНакопленияВыборка.<Имя регистра накопления>",
+    "nameEn": "AccumulationRegisterSelection.<Accumulation register name>",
+    "description": "Выборка записей регистра накопления.",
+    "members": [
+      {
+        "name": "Регистратор",
+        "nameRu": "Регистратор",
+        "nameEn": "Recorder",
+        "kind": "PROPERTY",
+        "returnType": "ДокументСсылка.<Имя документа>",
+        "accessMode": "READ",
+        "description": "Содержит документ, внесший запись регистра накопления."
+      },
+      {
+        "name": "Период",
+        "nameRu": "Период",
+        "nameEn": "Period",
+        "kind": "PROPERTY",
+        "returnType": "Дата",
+        "accessMode": "READ",
+        "description": "Содержит дату и время записи регистра накопления."
+      },
+      {
+        "name": "НомерСтроки",
+        "nameRu": "НомерСтроки",
+        "nameEn": "LineNumber",
+        "kind": "PROPERTY",
+        "returnType": "Число",
+        "accessMode": "READ",
+        "description": "Содержит номер строки записи."
+      },
+      {
+        "name": "Активность",
+        "nameRu": "Активность",
+        "nameEn": "Active",
+        "kind": "PROPERTY",
+        "returnType": "Булево",
+        "accessMode": "READ",
+        "description": "Признак активности записи."
+      },
+      {
+        "name": "ВидДвижения",
+        "nameRu": "ВидДвижения",
+        "nameEn": "RecordType",
+        "kind": "PROPERTY",
+        "returnType": "ВидДвиженияНакопления",
+        "accessMode": "READ",
+        "description": "Вид движения регистра накопления."
+      },
+      {
+        "name": "<Имя измерения>",
+        "nameRu": "<Имя измерения>",
+        "nameEn": "<Dimension name>",
+        "kind": "PROPERTY",
+        "generic": true,
+        "accessMode": "READ",
+        "returnType": "Произвольный",
+        "description": "Измерение регистра накопления."
+      },
+      {
+        "name": "<Имя ресурса>",
+        "nameRu": "<Имя ресурса>",
+        "nameEn": "<Resource name>",
+        "kind": "PROPERTY",
+        "generic": true,
+        "accessMode": "READ",
+        "returnType": "Произвольный",
+        "description": "Ресурс регистра накопления."
+      },
+      {
+        "name": "<Имя реквизита>",
+        "nameRu": "<Имя реквизита>",
+        "nameEn": "<Attribute name>",
+        "kind": "PROPERTY",
+        "generic": true,
+        "accessMode": "READ",
+        "returnType": "Произвольный",
+        "description": "Реквизит регистра накопления."
+      },
+      {
+        "name": "Следующий",
+        "nameRu": "Следующий",
+        "nameEn": "Next",
+        "kind": "METHOD",
+        "returnType": "Булево",
+        "description": "Переходит к следующей записи выборки.",
+        "signatures": [
+          {
+            "parameters": []
+          }
+        ]
+      },
+      {
+        "name": "Сбросить",
+        "nameRu": "Сбросить",
+        "nameEn": "Reset",
+        "kind": "METHOD",
+        "description": "Устанавливает выборку в исходное состояние.",
+        "signatures": [
+          {
+            "parameters": []
+          }
+        ]
       }
     ]
   },
   {
     "kind": "TYPE",
     "name": "РегистрНакопленияКлючЗаписи.<Имя регистра накопления>",
+    "nameEn": "AccumulationRegisterRecordKey.<Accumulation register name>",
     "description": "Ключ записи регистра накопления, однозначно определяющий запись.",
     "members": [
       {
         "name": "Регистратор",
+        "nameRu": "Регистратор",
+        "nameEn": "Recorder",
         "kind": "PROPERTY",
         "returnType": "ДокументСсылка.<Имя документа>",
+        "accessMode": "READ",
         "description": "Содержит документ, внесший запись регистра накопления."
+      },
+      {
+        "name": "НомерСтроки",
+        "nameRu": "НомерСтроки",
+        "nameEn": "LineNumber",
+        "kind": "PROPERTY",
+        "returnType": "Число",
+        "accessMode": "READ",
+        "description": "Содержит номер строки записи."
+      },
+      {
+        "name": "<Имя измерения>",
+        "nameRu": "<Имя измерения>",
+        "nameEn": "<Dimension name>",
+        "kind": "PROPERTY",
+        "generic": true,
+        "accessMode": "READ",
+        "returnType": "Произвольный",
+        "description": "Измерение регистра накопления."
+      }
+    ]
+  },
+  {
+    "kind": "TYPE",
+    "name": "РегистрыНакопленияМенеджер",
+    "nameEn": "AccumulationRegistersManager",
+    "description": "Менеджер коллекции регистров накопления.",
+    "members": [
+      {
+        "name": "<Имя регистра накопления>",
+        "nameRu": "<Имя регистра накопления>",
+        "nameEn": "<Accumulation register name>",
+        "kind": "PROPERTY",
+        "generic": true,
+        "accessMode": "READ",
+        "returnType": "РегистрНакопленияМенеджер.<Имя регистра накопления>",
+        "description": "Менеджер конкретного регистра накопления."
       }
     ]
   },
   {
     "kind": "TYPE",
     "name": "РегистрБухгалтерииЗапись.<Имя регистра бухгалтерии>",
+    "nameEn": "AccountingRegisterRecord.<Accounting register name>",
     "description": "Запись регистра бухгалтерии.",
     "members": [
       {
         "name": "Регистратор",
+        "nameRu": "Регистратор",
+        "nameEn": "Recorder",
         "kind": "PROPERTY",
         "returnType": "ДокументСсылка.<Имя документа>",
         "description": "Содержит документ, внесший запись регистра бухгалтерии."
+      },
+      {
+        "name": "Период",
+        "nameRu": "Период",
+        "nameEn": "Period",
+        "kind": "PROPERTY",
+        "returnType": "Дата",
+        "description": "Содержит дату и время записи регистра бухгалтерии."
+      },
+      {
+        "name": "НомерСтроки",
+        "nameRu": "НомерСтроки",
+        "nameEn": "LineNumber",
+        "kind": "PROPERTY",
+        "returnType": "Число",
+        "description": "Содержит номер строки записи."
+      },
+      {
+        "name": "Активность",
+        "nameRu": "Активность",
+        "nameEn": "Active",
+        "kind": "PROPERTY",
+        "returnType": "Булево",
+        "description": "Признак активности записи."
+      },
+      {
+        "name": "<Имя измерения>",
+        "nameRu": "<Имя измерения>",
+        "nameEn": "<Dimension name>",
+        "kind": "PROPERTY",
+        "generic": true,
+        "returnType": "Произвольный",
+        "description": "Измерение регистра бухгалтерии."
+      },
+      {
+        "name": "<Имя ресурса>",
+        "nameRu": "<Имя ресурса>",
+        "nameEn": "<Resource name>",
+        "kind": "PROPERTY",
+        "generic": true,
+        "returnType": "Произвольный",
+        "description": "Ресурс регистра бухгалтерии."
+      },
+      {
+        "name": "<Имя реквизита>",
+        "nameRu": "<Имя реквизита>",
+        "nameEn": "<Attribute name>",
+        "kind": "PROPERTY",
+        "generic": true,
+        "returnType": "Произвольный",
+        "description": "Реквизит регистра бухгалтерии."
       }
     ]
   },
   {
     "kind": "TYPE",
     "name": "РегистрБухгалтерииМенеджер.<Имя регистра бухгалтерии>",
+    "nameEn": "AccountingRegisterManager.<Accounting register name>",
     "description": "Менеджер регистра бухгалтерии.",
     "members": [
       {
         "name": "СоздатьНаборЗаписей",
+        "nameRu": "СоздатьНаборЗаписей",
+        "nameEn": "CreateRecordSet",
         "kind": "METHOD",
         "returnType": "РегистрБухгалтерииНаборЗаписей.<Имя регистра бухгалтерии>",
         "description": "Создаёт набор записей регистра бухгалтерии.",
@@ -126,6 +1588,8 @@
       },
       {
         "name": "ВыбратьПоРегистратору",
+        "nameRu": "ВыбратьПоРегистратору",
+        "nameEn": "SelectByRecorder",
         "kind": "METHOD",
         "returnType": "РегистрБухгалтерииВыборка.<Имя регистра бухгалтерии>",
         "description": "Формирует выборку записей регистра по указанному регистратору.",
@@ -134,6 +1598,8 @@
             "parameters": [
               {
                 "name": "Регистратор",
+                "nameRu": "Регистратор",
+                "nameEn": "Recorder",
                 "types": [
                   "ДокументСсылка.<Имя документа>"
                 ],
@@ -148,29 +1614,113 @@
   {
     "kind": "TYPE",
     "name": "РегистрБухгалтерииВыборка.<Имя регистра бухгалтерии>",
+    "nameEn": "AccountingRegisterSelection.<Accounting register name>",
     "description": "Выборка записей регистра бухгалтерии.",
-    "members": []
+    "members": [
+      {
+        "name": "Регистратор",
+        "nameRu": "Регистратор",
+        "nameEn": "Recorder",
+        "kind": "PROPERTY",
+        "returnType": "ДокументСсылка.<Имя документа>",
+        "accessMode": "READ",
+        "description": "Содержит документ, внесший запись регистра бухгалтерии."
+      },
+      {
+        "name": "Период",
+        "nameRu": "Период",
+        "nameEn": "Period",
+        "kind": "PROPERTY",
+        "returnType": "Дата",
+        "accessMode": "READ",
+        "description": "Содержит дату и время записи."
+      },
+      {
+        "name": "<Имя измерения>",
+        "nameRu": "<Имя измерения>",
+        "nameEn": "<Dimension name>",
+        "kind": "PROPERTY",
+        "generic": true,
+        "accessMode": "READ",
+        "returnType": "Произвольный",
+        "description": "Измерение регистра бухгалтерии."
+      },
+      {
+        "name": "<Имя ресурса>",
+        "nameRu": "<Имя ресурса>",
+        "nameEn": "<Resource name>",
+        "kind": "PROPERTY",
+        "generic": true,
+        "accessMode": "READ",
+        "returnType": "Произвольный",
+        "description": "Ресурс регистра бухгалтерии."
+      },
+      {
+        "name": "<Имя реквизита>",
+        "nameRu": "<Имя реквизита>",
+        "nameEn": "<Attribute name>",
+        "kind": "PROPERTY",
+        "generic": true,
+        "accessMode": "READ",
+        "returnType": "Произвольный",
+        "description": "Реквизит регистра бухгалтерии."
+      },
+      {
+        "name": "Следующий",
+        "nameRu": "Следующий",
+        "nameEn": "Next",
+        "kind": "METHOD",
+        "returnType": "Булево",
+        "description": "Переходит к следующей записи выборки.",
+        "signatures": [
+          {
+            "parameters": []
+          }
+        ]
+      }
+    ]
   },
   {
     "kind": "TYPE",
     "name": "РегистрБухгалтерииКлючЗаписи.<Имя регистра бухгалтерии>",
+    "nameEn": "AccountingRegisterRecordKey.<Accounting register name>",
     "description": "Ключ записи регистра бухгалтерии, однозначно определяющий запись.",
     "members": [
       {
         "name": "Регистратор",
+        "nameRu": "Регистратор",
+        "nameEn": "Recorder",
         "kind": "PROPERTY",
         "returnType": "ДокументСсылка.<Имя документа>",
         "description": "Содержит документ, внесший запись регистра бухгалтерии."
+      },
+      {
+        "name": "<Имя измерения>",
+        "nameRu": "<Имя измерения>",
+        "nameEn": "<Dimension name>",
+        "kind": "PROPERTY",
+        "generic": true,
+        "accessMode": "READ",
+        "returnType": "Произвольный",
+        "description": "Измерение регистра бухгалтерии."
       }
     ]
   },
   {
     "kind": "TYPE",
     "name": "РегистрБухгалтерииНаборЗаписей.<Имя регистра бухгалтерии>",
+    "nameEn": "AccountingRegisterRecordSet.<Accounting register name>",
     "description": "Коллекция записей регистра бухгалтерии.",
+    "supportsForEach": true,
+    "supportsIndexAccess": true,
+    "elementTypes": [
+      "РегистрБухгалтерииЗапись.<Имя регистра бухгалтерии>"
+    ],
     "members": [
       {
         "name": "Добавить",
+        "nameRu": "Добавить",
+        "nameEn": "Add",
         "kind": "METHOD",
         "returnType": "РегистрБухгалтерииЗапись.<Имя регистра бухгалтерии>",
         "description": "Добавляет новую запись регистра в набор.",
@@ -182,6 +1732,8 @@
       },
       {
         "name": "Выгрузить",
+        "nameRu": "Выгрузить",
+        "nameEn": "Unload",
         "kind": "METHOD",
         "returnType": "ТаблицаЗначений",
         "description": "Создаёт таблицу значений и копирует в неё записи набора.",
@@ -193,6 +1745,8 @@
       },
       {
         "name": "Вставить",
+        "nameRu": "Вставить",
+        "nameEn": "Insert",
         "kind": "METHOD",
         "returnType": "РегистрНакопленияЗапись.<Имя регистра накопления>",
         "description": "Вставляет новую запись в набор на указанную позицию.",
@@ -201,6 +1755,8 @@
             "parameters": [
               {
                 "name": "Индекс",
+                "nameRu": "Индекс",
+                "nameEn": "Index",
                 "types": [
                   "Число"
                 ],
@@ -214,10 +1770,32 @@
   },
   {
     "kind": "TYPE",
+    "name": "РегистрыБухгалтерииМенеджер",
+    "nameEn": "AccountingRegistersManager",
+    "description": "Менеджер коллекции регистров бухгалтерии.",
+    "members": [
+      {
+        "name": "<Имя регистра бухгалтерии>",
+        "nameRu": "<Имя регистра бухгалтерии>",
+        "nameEn": "<Accounting register name>",
+        "kind": "PROPERTY",
+        "generic": true,
+        "accessMode": "READ",
+        "returnType": "РегистрБухгалтерииМенеджер.<Имя регистра бухгалтерии>",
+        "description": "Менеджер конкретного регистра бухгалтерии."
+      }
+    ]
+  },
+  {
+    "kind": "TYPE",
     "name": "РегистрСведенийМенеджер.<Имя регистра сведений>",
+    "nameEn": "InformationRegisterManager.<Information register name>",
+    "description": "Менеджер регистра сведений.",
     "members": [
       {
         "name": "СоздатьНаборЗаписей",
+        "nameRu": "СоздатьНаборЗаписей",
+        "nameEn": "CreateRecordSet",
         "kind": "METHOD",
         "returnType": "РегистрСведенийНаборЗаписей.<Имя регистра сведений>",
         "description": "Создаёт набор записей регистра сведений.",
@@ -228,7 +1806,236 @@
         ]
       },
       {
+        "name": "СоздатьМенеджерЗаписи",
+        "nameRu": "СоздатьМенеджерЗаписи",
+        "nameEn": "CreateRecordManager",
+        "kind": "METHOD",
+        "returnType": "РегистрСведенийМенеджерЗаписи.<Имя регистра сведений>",
+        "description": "Создаёт менеджер записи регистра сведений.",
+        "signatures": [
+          {
+            "parameters": []
+          }
+        ]
+      },
+      {
+        "name": "СоздатьКлючЗаписи",
+        "nameRu": "СоздатьКлючЗаписи",
+        "nameEn": "CreateRecordKey",
+        "kind": "METHOD",
+        "returnType": "РегистрСведенийКлючЗаписи.<Имя регистра сведений>",
+        "description": "Создаёт ключ записи регистра сведений.",
+        "signatures": [
+          {
+            "parameters": [
+              {
+                "name": "ЗначенияПолей",
+                "nameRu": "ЗначенияПолей",
+                "nameEn": "FieldValues",
+                "types": [
+                  "Структура"
+                ],
+                "description": "Структура значений ключевых полей записи."
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "ВыбратьПоРегистратору",
+        "nameRu": "ВыбратьПоРегистратору",
+        "nameEn": "SelectByRecorder",
+        "kind": "METHOD",
+        "returnType": "РегистрСведенийВыборка.<Имя регистра сведений>",
+        "description": "Формирует выборку записей регистра сведений по регистратору.",
+        "signatures": [
+          {
+            "parameters": [
+              {
+                "name": "Регистратор",
+                "nameRu": "Регистратор",
+                "nameEn": "Recorder",
+                "types": [
+                  "ДокументСсылка.<Имя документа>"
+                ],
+                "description": "Документ, движения которого нужно выбрать."
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "ПолучитьПоследнее",
+        "nameRu": "ПолучитьПоследнее",
+        "nameEn": "GetLast",
+        "kind": "METHOD",
+        "returnType": "Структура",
+        "description": "Возвращает значения ресурсов последней записи периодического регистра сведений.",
+        "signatures": [
+          {
+            "parameters": [
+              {
+                "name": "Период",
+                "nameRu": "Период",
+                "nameEn": "Period",
+                "optional": true,
+                "types": [
+                  "Дата",
+                  "МоментВремени",
+                  "Граница"
+                ],
+                "description": "Период, на который получаются значения."
+              },
+              {
+                "name": "Отбор",
+                "nameRu": "Отбор",
+                "nameEn": "Filter",
+                "optional": true,
+                "types": [
+                  "Структура"
+                ],
+                "description": "Отбор по измерениям."
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "ПолучитьПервое",
+        "nameRu": "ПолучитьПервое",
+        "nameEn": "GetFirst",
+        "kind": "METHOD",
+        "returnType": "Структура",
+        "description": "Возвращает значения ресурсов первой записи периодического регистра сведений.",
+        "signatures": [
+          {
+            "parameters": [
+              {
+                "name": "Период",
+                "nameRu": "Период",
+                "nameEn": "Period",
+                "optional": true,
+                "types": [
+                  "Дата",
+                  "МоментВремени",
+                  "Граница"
+                ],
+                "description": "Период, на который получаются значения."
+              },
+              {
+                "name": "Отбор",
+                "nameRu": "Отбор",
+                "nameEn": "Filter",
+                "optional": true,
+                "types": [
+                  "Структура"
+                ],
+                "description": "Отбор по измерениям."
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "СрезПоследних",
+        "nameRu": "СрезПоследних",
+        "nameEn": "SliceLast",
+        "kind": "METHOD",
+        "returnType": "ТаблицаЗначений",
+        "description": "Возвращает таблицу значений среза последних записей периодического регистра сведений.",
+        "signatures": [
+          {
+            "parameters": [
+              {
+                "name": "Период",
+                "nameRu": "Период",
+                "nameEn": "Period",
+                "optional": true,
+                "types": [
+                  "Дата",
+                  "МоментВремени",
+                  "Граница"
+                ],
+                "description": "Период среза."
+              },
+              {
+                "name": "Отбор",
+                "nameRu": "Отбор",
+                "nameEn": "Filter",
+                "optional": true,
+                "types": [
+                  "Структура"
+                ],
+                "description": "Отбор по измерениям."
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "СрезПервых",
+        "nameRu": "СрезПервых",
+        "nameEn": "SliceFirst",
+        "kind": "METHOD",
+        "returnType": "ТаблицаЗначений",
+        "description": "Возвращает таблицу значений среза первых записей периодического регистра сведений.",
+        "signatures": [
+          {
+            "parameters": [
+              {
+                "name": "Период",
+                "nameRu": "Период",
+                "nameEn": "Period",
+                "optional": true,
+                "types": [
+                  "Дата",
+                  "МоментВремени",
+                  "Граница"
+                ],
+                "description": "Период среза."
+              },
+              {
+                "name": "Отбор",
+                "nameRu": "Отбор",
+                "nameEn": "Filter",
+                "optional": true,
+                "types": [
+                  "Структура"
+                ],
+                "description": "Отбор по измерениям."
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "Получить",
+        "nameRu": "Получить",
+        "nameEn": "Get",
+        "kind": "METHOD",
+        "returnType": "Структура",
+        "description": "Возвращает значения ресурсов записи непериодического регистра сведений.",
+        "signatures": [
+          {
+            "parameters": [
+              {
+                "name": "Отбор",
+                "nameRu": "Отбор",
+                "nameEn": "Filter",
+                "optional": true,
+                "types": [
+                  "Структура"
+                ],
+                "description": "Отбор по измерениям."
+              }
+            ]
+          }
+        ]
+      },
+      {
         "name": "Выбрать",
+        "nameRu": "Выбрать",
+        "nameEn": "Select",
         "kind": "METHOD",
         "returnType": "РегистрСведенийВыборка.<Имя регистра сведений>",
         "description": "Формирует выборку записей регистра сведений.",
@@ -5954,9 +7761,258 @@
   },
   {
     "kind": "TYPE",
+    "name": "РегистрРасчетаЗапись.<Имя регистра расчета>",
+    "nameEn": "CalculationRegisterRecord.<Calculation register name>",
+    "description": "Запись регистра расчёта.",
+    "members": [
+      {
+        "name": "Регистратор",
+        "nameRu": "Регистратор",
+        "nameEn": "Recorder",
+        "kind": "PROPERTY",
+        "returnType": "ДокументСсылка.<Имя документа>",
+        "description": "Содержит документ, внесший запись регистра расчёта."
+      },
+      {
+        "name": "НомерСтроки",
+        "nameRu": "НомерСтроки",
+        "nameEn": "LineNumber",
+        "kind": "PROPERTY",
+        "returnType": "Число",
+        "description": "Содержит номер строки записи."
+      },
+      {
+        "name": "Активность",
+        "nameRu": "Активность",
+        "nameEn": "Active",
+        "kind": "PROPERTY",
+        "returnType": "Булево",
+        "description": "Признак активности записи."
+      },
+      {
+        "name": "ВидРасчета",
+        "nameRu": "ВидРасчета",
+        "nameEn": "CalculationType",
+        "kind": "PROPERTY",
+        "returnType": "ПланВидовРасчетаСсылка.<Имя плана видов расчета>",
+        "description": "Вид расчёта записи."
+      },
+      {
+        "name": "<Имя измерения>",
+        "nameRu": "<Имя измерения>",
+        "nameEn": "<Dimension name>",
+        "kind": "PROPERTY",
+        "generic": true,
+        "returnType": "Произвольный",
+        "description": "Измерение регистра расчёта."
+      },
+      {
+        "name": "<Имя ресурса>",
+        "nameRu": "<Имя ресурса>",
+        "nameEn": "<Resource name>",
+        "kind": "PROPERTY",
+        "generic": true,
+        "returnType": "Произвольный",
+        "description": "Ресурс регистра расчёта."
+      },
+      {
+        "name": "<Имя реквизита>",
+        "nameRu": "<Имя реквизита>",
+        "nameEn": "<Attribute name>",
+        "kind": "PROPERTY",
+        "generic": true,
+        "returnType": "Произвольный",
+        "description": "Реквизит регистра расчёта."
+      }
+    ]
+  },
+  {
+    "kind": "TYPE",
+    "name": "РегистрРасчетаНаборЗаписей.<Имя регистра расчета>",
+    "nameEn": "CalculationRegisterRecordSet.<Calculation register name>",
+    "description": "Коллекция записей регистра расчёта.",
+    "supportsForEach": true,
+    "supportsIndexAccess": true,
+    "elementTypes": [
+      "РегистрРасчетаЗапись.<Имя регистра расчета>"
+    ],
+    "members": [
+      {
+        "name": "Добавить",
+        "nameRu": "Добавить",
+        "nameEn": "Add",
+        "kind": "METHOD",
+        "returnType": "РегистрРасчетаЗапись.<Имя регистра расчета>",
+        "description": "Добавляет новую запись в набор записей регистра расчёта.",
+        "signatures": [
+          {
+            "parameters": []
+          }
+        ]
+      },
+      {
+        "name": "Выгрузить",
+        "nameRu": "Выгрузить",
+        "nameEn": "Unload",
+        "kind": "METHOD",
+        "returnType": "ТаблицаЗначений",
+        "description": "Создаёт таблицу значений и копирует в неё записи набора.",
+        "signatures": [
+          {
+            "parameters": []
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "kind": "TYPE",
+    "name": "РегистрРасчетаМенеджер.<Имя регистра расчета>",
+    "nameEn": "CalculationRegisterManager.<Calculation register name>",
+    "description": "Менеджер регистра расчёта.",
+    "members": [
+      {
+        "name": "СоздатьНаборЗаписей",
+        "nameRu": "СоздатьНаборЗаписей",
+        "nameEn": "CreateRecordSet",
+        "kind": "METHOD",
+        "returnType": "РегистрРасчетаНаборЗаписей.<Имя регистра расчета>",
+        "description": "Создаёт набор записей регистра расчёта.",
+        "signatures": [
+          {
+            "parameters": []
+          }
+        ]
+      },
+      {
+        "name": "ВыбратьПоРегистратору",
+        "nameRu": "ВыбратьПоРегистратору",
+        "nameEn": "SelectByRecorder",
+        "kind": "METHOD",
+        "returnType": "РегистрРасчетаВыборка.<Имя регистра расчета>",
+        "description": "Формирует выборку записей регистра расчёта по регистратору.",
+        "signatures": [
+          {
+            "parameters": [
+              {
+                "name": "Регистратор",
+                "nameRu": "Регистратор",
+                "nameEn": "Recorder",
+                "types": [
+                  "ДокументСсылка.<Имя документа>"
+                ],
+                "description": "Документ, движения которого нужно выбрать."
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "kind": "TYPE",
+    "name": "РегистрРасчетаВыборка.<Имя регистра расчета>",
+    "nameEn": "CalculationRegisterSelection.<Calculation register name>",
+    "description": "Выборка записей регистра расчёта.",
+    "members": [
+      {
+        "name": "Регистратор",
+        "nameRu": "Регистратор",
+        "nameEn": "Recorder",
+        "kind": "PROPERTY",
+        "returnType": "ДокументСсылка.<Имя документа>",
+        "accessMode": "READ",
+        "description": "Содержит документ, внесший запись регистра расчёта."
+      },
+      {
+        "name": "<Имя измерения>",
+        "nameRu": "<Имя измерения>",
+        "nameEn": "<Dimension name>",
+        "kind": "PROPERTY",
+        "generic": true,
+        "accessMode": "READ",
+        "returnType": "Произвольный",
+        "description": "Измерение регистра расчёта."
+      },
+      {
+        "name": "<Имя ресурса>",
+        "nameRu": "<Имя ресурса>",
+        "nameEn": "<Resource name>",
+        "kind": "PROPERTY",
+        "generic": true,
+        "accessMode": "READ",
+        "returnType": "Произвольный",
+        "description": "Ресурс регистра расчёта."
+      },
+      {
+        "name": "<Имя реквизита>",
+        "nameRu": "<Имя реквизита>",
+        "nameEn": "<Attribute name>",
+        "kind": "PROPERTY",
+        "generic": true,
+        "accessMode": "READ",
+        "returnType": "Произвольный",
+        "description": "Реквизит регистра расчёта."
+      },
+      {
+        "name": "Следующий",
+        "nameRu": "Следующий",
+        "nameEn": "Next",
+        "kind": "METHOD",
+        "returnType": "Булево",
+        "description": "Переходит к следующей записи выборки.",
+        "signatures": [
+          {
+            "parameters": []
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "kind": "TYPE",
     "name": "РегистрРасчетаКлючЗаписи.<Имя регистра расчета>",
+    "nameEn": "CalculationRegisterRecordKey.<Calculation register name>",
     "description": "Ключ записи регистра расчёта, однозначно определяющий запись.",
-    "members": []
+    "members": [
+      {
+        "name": "Регистратор",
+        "nameRu": "Регистратор",
+        "nameEn": "Recorder",
+        "kind": "PROPERTY",
+        "returnType": "ДокументСсылка.<Имя документа>",
+        "accessMode": "READ",
+        "description": "Содержит документ, внесший запись регистра расчёта."
+      },
+      {
+        "name": "<Имя измерения>",
+        "nameRu": "<Имя измерения>",
+        "nameEn": "<Dimension name>",
+        "kind": "PROPERTY",
+        "generic": true,
+        "accessMode": "READ",
+        "returnType": "Произвольный",
+        "description": "Измерение регистра расчёта."
+      }
+    ]
+  },
+  {
+    "kind": "TYPE",
+    "name": "РегистрыРасчетаМенеджер",
+    "nameEn": "CalculationRegistersManager",
+    "description": "Менеджер коллекции регистров расчёта.",
+    "members": [
+      {
+        "name": "<Имя регистра расчета>",
+        "nameRu": "<Имя регистра расчета>",
+        "nameEn": "<Calculation register name>",
+        "kind": "PROPERTY",
+        "generic": true,
+        "accessMode": "READ",
+        "returnType": "РегистрРасчетаМенеджер.<Имя регистра расчета>",
+        "description": "Менеджер конкретного регистра расчёта."
+      }
+    ]
   },
   {
     "kind": "TYPE",

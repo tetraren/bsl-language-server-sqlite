@@ -96,11 +96,19 @@ public class HubWorkspaceService {
 
   record Prepare(String generation, String operationId, String path, String publishedVersion,
                  boolean sealedTree, @Nullable ManagedSnapshotDelta delta,
-                 @Nullable Boolean trustExistingSnapshot, @Nullable String expectedSnapshot) {
+                 @Nullable Boolean trustExistingSnapshot, @Nullable String expectedSnapshot,
+                 @Nullable String platformHelpPath) {
     Prepare(String generation, String operationId, String path, String publishedVersion,
             boolean sealedTree, @Nullable ManagedSnapshotDelta delta,
             @Nullable Boolean trustExistingSnapshot) {
-      this(generation, operationId, path, publishedVersion, sealedTree, delta, trustExistingSnapshot, null);
+      this(generation, operationId, path, publishedVersion, sealedTree, delta, trustExistingSnapshot, null, null);
+    }
+
+    Prepare(String generation, String operationId, String path, String publishedVersion,
+            boolean sealedTree, @Nullable ManagedSnapshotDelta delta,
+            @Nullable Boolean trustExistingSnapshot, @Nullable String expectedSnapshot) {
+      this(generation, operationId, path, publishedVersion, sealedTree, delta, trustExistingSnapshot, expectedSnapshot,
+        null);
     }
 
     boolean trustExisting() {
@@ -195,8 +203,8 @@ public class HubWorkspaceService {
 
   Capabilities capabilities() {
     var modes = externalRoots
-      ? List.of("full", "restore", "delta", "external", "fast-restore")
-      : List.of("full", "restore", "delta", "fast-restore");
+      ? List.of("full", "restore", "delta", "external", "fast-restore", "platform-help")
+      : List.of("full", "restore", "delta", "fast-restore", "platform-help");
     return new Capabilities(1, analyzerVersion, generation, ReferenceDatabase.FORMAT, modes);
   }
 
@@ -296,8 +304,9 @@ public class HubWorkspaceService {
       }
       URI uri = Objects.requireNonNull(slot.uri);
       var previousVerified = resolveVerifiedSqlite(instanceCache, request.expectedSnapshot());
+      var platformHelp = resolvePlatformHelp(request.platformHelpPath(), slot.key);
       ServerContext context = bootstrap.indexManaged(
-        root, uri, slot.key.project().project(), instanceCache, request, slot.progress, previousVerified);
+        root, uri, slot.key.project().project(), instanceCache, request, slot.progress, previousVerified, platformHelp);
       slot.progress.setStage("finalize");
       var database = Objects.requireNonNull(context.getReferenceDatabase());
       var snapshot = database.confirmedIdentity();
@@ -821,6 +830,42 @@ public class HubWorkspaceService {
       LOGGER.warn("Hub shutdown left {} workspace(s) unresolved", slots.size());
     }
     executor.shutdownNow();
+  }
+
+  @Nullable Path resolvePlatformHelp(@Nullable String requested, Key key) {
+    if (requested == null || requested.isBlank()) {
+      return null;
+    }
+    try {
+      var candidate = Path.of(requested).toAbsolutePath().normalize();
+      if (!Files.isDirectory(candidate, LinkOption.NOFOLLOW_LINKS)) {
+        LOGGER.warn("Platform help path is not a directory for project {}: {}", key.project().project(), requested);
+        return null;
+      }
+      var real = candidate.toRealPath();
+      if (externalRoots) {
+        var serviceRoot = Objects.requireNonNull(cacheRoot.getParent());
+        if (real.startsWith(serviceRoot) || serviceRoot.startsWith(real)) {
+          LOGGER.warn("Platform help path overlaps service storage for project {}", key.project().project());
+          return null;
+        }
+      } else {
+        var ownerRoot = workspaceRoot.resolve(key.project().owner());
+        if (!candidate.equals(real) || !real.startsWith(ownerRoot) || real.equals(ownerRoot)) {
+          LOGGER.warn("Platform help path is outside owner scope for project {}", key.project().project());
+          return null;
+        }
+      }
+      if (!Files.isRegularFile(real.resolve("shcntx_ru.hbk"), LinkOption.NOFOLLOW_LINKS)) {
+        LOGGER.warn("Platform help directory does not contain shcntx_ru.hbk for project {}", key.project().project());
+        return null;
+      }
+      return real;
+    } catch (IOException | IllegalArgumentException failure) {
+      LOGGER.warn("Cannot resolve platform help path for project {}: {}",
+        key.project().project(), failure.getClass().getSimpleName());
+      return null;
+    }
   }
 
   private static boolean matches(Pattern pattern, @Nullable String value) {

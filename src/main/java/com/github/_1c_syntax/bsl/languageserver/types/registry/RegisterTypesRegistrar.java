@@ -75,6 +75,7 @@ public class RegisterTypesRegistrar {
 
   private final TypeRegistry typeRegistry;
   private final RecorderIndex recorderIndex;
+  private final MdoMemberFactory mdoMembers;
 
   /**
    * Триплет имён детей регистра (измерения/ресурсы/реквизиты), полученный
@@ -134,30 +135,52 @@ public class RegisterTypesRegistrar {
    * @param children   измерения/ресурсы/реквизиты регистра
    */
   void registerRecordExpansion(String familyCore, String regName, RegisterChildren children) {
-    var generic = typeRegistry.findAllGenericsByFamilyCore(familyCore + "Запись").stream()
-      .findFirst()
-      .orElse(null);
+    var fullExpansions = new LinkedHashMap<String, List<String>>();
+    putAttributeNames(fullExpansions, "Имя измерения", children.dimensions());
+    putAttributeNames(fullExpansions, "Имя ресурса", children.resources());
+    putAttributeNames(fullExpansions, "Имя реквизита", children.attributes());
+
+    var allFields = new ArrayList<Attribute>(
+      children.dimensions().size() + children.resources().size() + children.attributes().size());
+    allFields.addAll(children.dimensions());
+    allFields.addAll(children.resources());
+    allFields.addAll(children.attributes());
+    var capturedAllFields = List.copyOf(allFields);
+
+    if (!fullExpansions.isEmpty()) {
+      for (var suffix : List.of("Запись", "МенеджерЗаписи", "Выборка")) {
+        registerExpandedRegisterMembers(familyCore + suffix, regName, fullExpansions, capturedAllFields);
+      }
+    }
+
+    var keyExpansions = new LinkedHashMap<String, List<String>>();
+    putAttributeNames(keyExpansions, "Имя измерения", children.dimensions());
+    if (!keyExpansions.isEmpty()) {
+      registerExpandedRegisterMembers(familyCore + "КлючЗаписи", regName, keyExpansions,
+        List.copyOf(children.dimensions()));
+    }
+  }
+
+  private void registerExpandedRegisterMembers(String genericFamily, String regName,
+                                               Map<String, List<String>> expansions,
+                                               List<? extends Attribute> typedFields) {
+    var generic = singleGenericOf(genericFamily);
     if (generic == null) {
       return;
     }
-    var parameters = typeRegistry.getTypeParameters(generic);
-    if (parameters.size() != 1) {
-      return;
-    }
-    var typeBindings = Map.of(parameters.get(0), regName);
-    var specializedName = TypeRef.specialize(generic, typeBindings).qualifiedName();
-    var specialized = typeRegistry.resolve(specializedName).orElse(null);
+    var typeBindings = Map.of(typeRegistry.getTypeParameters(generic).get(0), regName);
+    var specialized = specializedByName(generic, regName);
     if (specialized == null) {
       return;
     }
-    var expansions = new LinkedHashMap<String, List<String>>();
-    putAttributeNames(expansions, "Имя измерения", children.dimensions());
-    putAttributeNames(expansions, "Имя ресурса", children.resources());
-    putAttributeNames(expansions, "Имя реквизита", children.attributes());
-    if (expansions.isEmpty()) {
-      return;
-    }
     typeRegistry.registerMemberExpansion(specialized, generic, typeBindings, expansions, FileType.BSL);
+    if (!typedFields.isEmpty()) {
+      typeRegistry.registerMemberOverride(specialized,
+        () -> mdoMembers.attributeMembers(typedFields).stream()
+          .filter(member -> !member.returnTypes().isEmpty())
+          .toList(),
+        FileType.BSL);
+    }
   }
 
   /**

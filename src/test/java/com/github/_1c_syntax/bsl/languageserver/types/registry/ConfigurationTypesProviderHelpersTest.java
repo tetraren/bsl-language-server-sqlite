@@ -341,13 +341,14 @@ class ConfigurationTypesProviderHelpersTest {
       new FormParametersRegistrar(registry, formParametersResolver, formDataTypesRegistrar, typeFactory,
         recorderIndex),
       new StructureParameterFieldsRegistrar(registry));
+    var mdoMembers = new MdoMemberFactory(registry);
     return new ConfigurationTypesProvider(registry, serverProvider, globalScope, lsConfig, mcs,
       new ConfigurationGenericExpander(registry, serverProvider), new CatalogOwnerTypesRegistrar(registry),
       new ServiceModuleEventRegistrar(registry),
       formTypesProvider, mock(ConfigurationModuleMembersProvider.class),
       new XdtoTypesProvider(registry), formDataTypesRegistrar,
-      new RegisterTypesRegistrar(registry, recorderIndex), recorderIndex,
-      new MdoMemberFactory(registry),
+      new RegisterTypesRegistrar(registry, recorderIndex, mdoMembers), recorderIndex,
+      mdoMembers,
       new SimpleAsyncTaskExecutor());
   }
 

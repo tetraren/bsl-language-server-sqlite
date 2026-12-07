@@ -35,6 +35,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 
 /**
  * Индекс «регистр → документы, пишущие в него движения».
@@ -52,10 +53,14 @@ import java.util.concurrent.atomic.AtomicReference;
 @Component
 @WorkspaceScope
 public class RecorderIndex {
-  private volatile @Nullable ReferenceDatabase snapshot;
+  private volatile @Nullable Supplier<@Nullable ReferenceDatabase> snapshotProvider;
 
   void useSnapshot(ReferenceDatabase database) {
-    snapshot = database;
+    snapshotProvider = () -> database;
+  }
+
+  void useSnapshot(Supplier<@Nullable ReferenceDatabase> databaseSupplier) {
+    snapshotProvider = databaseSupplier;
   }
 
   /**
@@ -92,7 +97,8 @@ public class RecorderIndex {
    * @return имена документов; пусто — регистр независимый либо движений в него никто не пишет.
    */
   public List<String> recordersOf(String registerMdoRef) {
-    var database = snapshot;
+    var provider = snapshotProvider;
+    var database = provider == null ? null : provider.get();
     if (database != null) {
       var cached = database.metadataRecorders(registerMdoRef);
       if (cached.isPresent()) {

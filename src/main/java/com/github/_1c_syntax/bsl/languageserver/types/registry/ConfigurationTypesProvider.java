@@ -216,10 +216,7 @@ public class ConfigurationTypesProvider {
 
   public synchronized void enableSnapshot(ServerContext server) {
     if (!snapshotEnabled && !registered.get()) {
-      var database = server.getReferenceDatabase();
-      if (database != null) {
-        recorderIndex.useSnapshot(database);
-      }
+      recorderIndex.useSnapshot(server::getReferenceDatabase);
       typeRegistry.useSnapshotTypes((name, fileType) -> {
         if (fileType == FileType.OS) {
           server.registerSnapshotScriptType(name);

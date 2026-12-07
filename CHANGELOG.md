@@ -2,6 +2,10 @@
 
 Основные изменения форка `bsl-language-server-sqlite` относительно базового `1c-syntax/bsl-language-server` (`v1.1.0-rc.9`).
 
+## [0.2.31] - 2026-12-08
+- Исправлены 4 причины сбоев `type_info` на типах регистров (`РегистрСведений*`, `РегистрНакопления*`, `РегистрБухгалтерии*`, `РегистрРасчета*` и их английские алиасы): `RecorderIndex` переведён на live `Supplier<ReferenceDatabase>`, добавлены generic-типы регистров в `builtin-platform-types.json`, английские алиасы и резолв голого префикса в `TypeRegistry`/`TypeService`, типизированные реквизиты/измерения/ресурсы в `RegisterTypesRegistrar`, а также безопасный проброс `Type is not found:` / `Global member is not found:` в управляемом MCP.
+- Добавлена поддержка репозитория справки платформы 1С (`.hbk`): параметр `platformHelpPath` и capability `"platform-help"` в `/_hub/v1`, JVM-кэш `PlatformContexts` по SHA-256 `.hbk` в `PlatformContextProviderFactory` с очисткой временного каталога `bsl-context-*` и сохранением обратной совместимости (автопоиск установленной 1С при отсутствии репозитория справки -> встроенный JSON fallback).
+
 ## [0.2.30] - 2026-12-04
 - Репозиторий и артефакт переименованы в `bsl-language-server-sqlite` / `bslls-sqlite.jar`.
 - Добавлены обновленный `README.md`, запись в `AUTHORS.md` и релизный `CHANGELOG.md`.

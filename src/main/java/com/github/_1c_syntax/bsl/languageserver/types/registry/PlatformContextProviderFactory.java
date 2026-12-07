@@ -27,6 +27,8 @@ import com.github._1c_syntax.bsl.context.api.ContextProvider;
 import com.github._1c_syntax.bsl.context.api.QueryContextProvider;
 import com.github._1c_syntax.bsl.languageserver.configuration.LanguageServerConfiguration;
 import com.github._1c_syntax.bsl.languageserver.infrastructure.WorkspaceScope;
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.jspecify.annotations.Nullable;
@@ -40,9 +42,11 @@ import java.nio.file.Path;
 import java.security.DigestInputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.Comparator;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Фабрика {@link ContextProvider} от {@code bsl-context}: создаёт парсер
@@ -51,9 +55,9 @@ import java.util.Optional;
  * {@link com.github._1c_syntax.bsl.languageserver.configuration.platform.V8PlatformOptions#getBinPath()}
  * либо через {@code PlatformFinder.autoDetect()} (самая свежая установка на машине).
  * <p>
- * Stateless — кэш живёт в {@link BslContextHolder}. Здесь только factory,
- * чтобы инкапсулировать статическую фабрику {@link PlatformContextGrabber}
- * в Spring-компонент.
+ * Распарсенные контексты кэшируются на уровне JVM по SHA-256 отпечатку файлов справки,
+ * чтобы несколько рабочих областей на одном сервере разделяли один экземпляр
+ * {@link PlatformContexts} без повторного разбора HBK и лишнего расхода памяти.
  */
 @Slf4j
 @Component
@@ -63,6 +67,13 @@ public class PlatformContextProviderFactory {
   private static final List<String> HELP_FILES = List.of(
     "shcntx_ru.hbk", "shcntx_root.hbk", "shlang_ru.hbk", "shlang_root.hbk", "shquery_ru.hbk", "shquery_root.hbk"
   );
+
+  private static final Cache<String, PlatformContexts> SHARED_CONTEXTS = Caffeine.newBuilder()
+    .maximumSize(2)
+    .softValues()
+    .build();
+  private static final Object PARSE_LOCK = new Object();
+  private static final AtomicReference<Optional<Path>> AUTO_DETECTED_BIN = new AtomicReference<>();
 
   private final LanguageServerConfiguration configuration;
 
@@ -90,7 +101,8 @@ public class PlatformContextProviderFactory {
   }
 
   /**
-   * Создаёт новые контексты, прочитав HBK-файлы платформы.
+   * Создаёт новые контексты (или возвращает разделяемый экземпляр из кэша JVM),
+   * прочитав HBK-файлы платформы.
    *
    * @return полностью инициализированные контексты, либо {@link Optional#empty()},
    *   если платформа не найдена / HBK не открылся
@@ -107,25 +119,71 @@ public class PlatformContextProviderFactory {
       return Optional.empty();
     }
     var binPath = platformOptions.getBinPath();
-    var cacheDiagnostics = configuration.getDiagnosticsOptions().isAnalyzeOnStart();
-    if (cacheDiagnostics && binPath == null) {
-      binPath = PlatformFinder.findLatest().map(PlatformFinder.PlatformInstall::binDir).orElse(null);
+    if (binPath == null) {
+      binPath = autoDetectedBin();
+      if (binPath == null) {
+        LOGGER.debug("No 1C platform installations found on this machine");
+        return Optional.empty();
+      }
     }
-    var fingerprint = cacheDiagnostics && binPath != null ? helpFingerprint(binPath) : null;
-    var grabber = binPath != null
-      ? PlatformContextGrabber.fromPlatformBin(binPath)
-      : PlatformContextGrabber.autoDetect();
-    grabber.parse();
-    var provider = grabber.getProvider();
-    if (provider == null) {
-      return Optional.empty();
+    var fingerprint = helpFingerprint(binPath);
+    if (fingerprint != null) {
+      var cached = SHARED_CONTEXTS.getIfPresent(fingerprint);
+      if (cached != null) {
+        return Optional.of(cached);
+      }
     }
-    LOGGER.info("Loaded {} platform contexts from 1C syntax helper",
-      provider.getContexts().size());
-    if (fingerprint != null && binPath != null && !fingerprint.equals(helpFingerprint(binPath))) {
-      fingerprint = null;
+    synchronized (PARSE_LOCK) {
+      if (fingerprint != null) {
+        var cached = SHARED_CONTEXTS.getIfPresent(fingerprint);
+        if (cached != null) {
+          return Optional.of(cached);
+        }
+      }
+      var workDir = Files.createTempDirectory("bsl-context-");
+      try {
+        var grabber = PlatformContextGrabber.fromPlatformBin(binPath, workDir);
+        grabber.parse();
+        var provider = grabber.getProvider();
+        if (provider == null) {
+          return Optional.empty();
+        }
+        LOGGER.info("Loaded {} platform contexts from 1C syntax helper ({})",
+          provider.getContexts().size(), binPath);
+        var stableFingerprint = fingerprint != null && fingerprint.equals(helpFingerprint(binPath)) ? fingerprint : null;
+        var contexts = new PlatformContexts(provider, grabber.getQueryProvider(), stableFingerprint);
+        if (stableFingerprint != null) {
+          SHARED_CONTEXTS.put(stableFingerprint, contexts);
+        }
+        return Optional.of(contexts);
+      } finally {
+        deleteQuietly(workDir);
+      }
     }
-    return Optional.of(new PlatformContexts(provider, grabber.getQueryProvider(), fingerprint));
+  }
+
+  private static @Nullable Path autoDetectedBin() {
+    var cached = AUTO_DETECTED_BIN.get();
+    if (cached != null) {
+      return cached.orElse(null);
+    }
+    var detected = PlatformFinder.findLatest().map(PlatformFinder.PlatformInstall::binDir);
+    AUTO_DETECTED_BIN.compareAndSet(null, detected);
+    return AUTO_DETECTED_BIN.get().orElse(null);
+  }
+
+  private static void deleteQuietly(Path dir) {
+    try (var walk = Files.walk(dir)) {
+      walk.sorted(Comparator.reverseOrder()).forEach(path -> {
+        try {
+          Files.deleteIfExists(path);
+        } catch (IOException ignored) {
+          // Best-effort cleanup of empty temporary directory.
+        }
+      });
+    } catch (IOException ignored) {
+      // Best-effort cleanup of empty temporary directory.
+    }
   }
 
   /** These are the inputs read by PlatformContextGrabber from a platform bin directory. */

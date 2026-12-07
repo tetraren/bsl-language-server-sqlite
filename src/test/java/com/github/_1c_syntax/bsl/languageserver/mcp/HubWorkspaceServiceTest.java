@@ -136,7 +136,8 @@ class HubWorkspaceServiceTest {
     mvc.perform(get("/_hub/v1/capabilities").header("X-BSL-Hub-Token", TOKEN))
       .andExpect(status().isOk())
       .andExpect(jsonPath("$.protocolVersion").value(1))
-      .andExpect(jsonPath("$.indexModes").value(org.hamcrest.Matchers.hasItem("fast-restore")));
+      .andExpect(jsonPath("$.indexModes").value(org.hamcrest.Matchers.hasItem("fast-restore")))
+      .andExpect(jsonPath("$.indexModes").value(org.hamcrest.Matchers.hasItem("platform-help")));
 
     var first = key(OWNER, "testbsl");
     var second = key(OTHER, "testbsl");
@@ -247,6 +248,122 @@ class HubWorkspaceServiceTest {
       .resolve(ManagedSnapshotDelta.snapshotDirectory(readyAtShutdown.snapshot()));
     assertThat(snapshotDirectory.resolve("index.sqlite.verified")).isRegularFile();
     shutdownWorkspace = new ShutdownWorkspace(service, shutdown, snapshotDirectory);
+  }
+
+  @Test
+  @DirtiesContext(methodMode = DirtiesContext.MethodMode.AFTER_METHOD)
+  void registerTypeInfoWorksAfterInPlaceDeltaAndPreservesNotFoundError() throws Exception {
+    var mvc = MockMvcBuilders.webAppContextSetup(context).addFilters(authentication).build();
+    var projectKey = key(OWNER, "regs");
+    var projectRoot = ROOT.resolve("workspaces").resolve(OWNER).resolve("regs");
+    var fixture = Path.of("src/test/resources/metadata/registerRecorders");
+    try (var files = Files.walk(fixture)) {
+      for (var file : files.filter(Files::isRegularFile).toList()) {
+        var target = projectRoot.resolve(fixture.relativize(file));
+        Files.createDirectories(target.getParent());
+        Files.copy(file, target);
+      }
+    }
+    var module = projectRoot.resolve("Documents/Документ1/Ext/ObjectModule.bsl");
+    Files.createDirectories(module.getParent());
+    Files.writeString(module, "Процедура Первая()\nКонецПроцедуры\n");
+
+    var v1 = digest("regs-v1");
+    var initialReq = new HubWorkspaceService.Prepare(service.capabilities().generation(), UUID.randomUUID().toString(),
+      projectRoot.toString(), v1, true, null, false);
+    var initial = prepare(projectKey, initialReq);
+    assertThat(initial.mode()).isEqualTo("full");
+
+    // Apply a 1-file in-place delta so snapshot services are initialized before commitInPlaceDelta rebinds SQLite.
+    release(projectKey, initialReq, false);
+    var before = ManagedSnapshotDelta.hash(module);
+    Files.writeString(module, "Процедура Первая()\n    А = 1;\nКонецПроцедуры\n");
+    var delta = new ManagedSnapshotDelta(v1, initial.snapshot(), List.of(
+      new ManagedSnapshotDelta.Change("Documents/Документ1/Ext/ObjectModule.bsl", "modify", before,
+        ManagedSnapshotDelta.hash(module))));
+    var deltaReq = new HubWorkspaceService.Prepare(service.capabilities().generation(), UUID.randomUUID().toString(),
+      projectRoot.toString(), digest("regs-v2"), true, delta, false);
+    var afterDelta = prepare(projectKey, deltaReq);
+    assertThat(afterDelta.mode()).isEqualTo("delta");
+    assertThat(afterDelta.documentsRead()).isEqualTo(1);
+
+    var initialize = mvc.perform(post("/mcp").servletPath("/mcp").header("X-BSL-Hub-Token", TOKEN)
+      .header("X-BSL-Hub-Owner", OWNER).contentType("application/json")
+      .accept("application/json", "text/event-stream").content("""
+        {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25",
+          "capabilities":{},"clientInfo":{"name":"fixture","version":"1"}}}
+        """)).andExpect(status().isOk()).andReturn().getResponse();
+    String session = initialize.getHeader("Mcp-Session-Id");
+    assertThat(session).isNotBlank();
+    String folderUri = projectRoot.toUri().toString();
+
+    for (var typeName : List.of(
+      "РегистрСведенийЗапись.РегистрСведений1",
+      "РегистрСведенийМенеджерЗаписи.РегистрСведений1",
+      "РегистрСведенийНаборЗаписей.РегистрСведений1",
+      "РегистрСведенийМенеджер.РегистрСведений1",
+      "РегистрСведенийВыборка.РегистрСведений1",
+      "InformationRegisterRecord.РегистрСведений1",
+      "РегистрСведенийЗапись"
+    )) {
+      var body = callMcpTypeInfo(mvc, session, typeName, folderUri);
+      assertThat(body).as("type_info for %s", typeName)
+        .doesNotContain("\"isError\":true")
+        .doesNotContain("BSL tool failed");
+    }
+    var recordBody = callMcpTypeInfo(mvc, session, "РегистрСведенийЗапись.РегистрСведений1", folderUri);
+    assertThat(recordBody).contains("Справочник1").contains("Регистратор");
+
+    var missingBody = callMcpTypeInfo(mvc, session, "РегистрСведенийЗапись.НесуществующийРегистр", folderUri);
+    assertThat(missingBody)
+      .contains("\"isError\":true")
+      .contains("Type is not found: РегистрСведенийЗапись.НесуществующийРегистр")
+      .doesNotContain("BSL tool failed");
+
+    release(projectKey, deltaReq, true);
+  }
+
+  @Test
+  void resolvePlatformHelpEnforcesOwnerScopeAndRequiredHbk() throws Exception {
+    var ownerKey = key(OWNER, "app");
+    var validHelp = ROOT.resolve("workspaces").resolve(OWNER).resolve("platform-help");
+    Files.createDirectories(validHelp);
+    Files.writeString(validHelp.resolve("shcntx_ru.hbk"), "stub");
+    var emptyHelp = ROOT.resolve("workspaces").resolve(OWNER).resolve("platform-help-empty");
+    Files.createDirectories(emptyHelp);
+    var otherHelp = ROOT.resolve("workspaces").resolve(OTHER).resolve("platform-help");
+    Files.createDirectories(otherHelp);
+    Files.writeString(otherHelp.resolve("shcntx_ru.hbk"), "stub");
+
+    assertThat(service.resolvePlatformHelp(validHelp.toString(), ownerKey)).isEqualTo(validHelp);
+    assertThat(service.resolvePlatformHelp(emptyHelp.toString(), ownerKey)).isNull();
+    assertThat(service.resolvePlatformHelp(otherHelp.toString(), ownerKey)).isNull();
+    assertThat(service.resolvePlatformHelp(null, ownerKey)).isNull();
+  }
+
+  private String callMcpTypeInfo(MockMvc mvc, String session, String typeName, String workspaceFolder) throws Exception {
+    var payload = json.writeValueAsString(Map.of(
+      "jsonrpc", "2.0",
+      "id", 10,
+      "method", "tools/call",
+      "params", Map.of(
+        "name", "type_info",
+        "arguments", Map.of(
+          "typeName", typeName,
+          "fileType", "BSL",
+          "workspaceFolder", workspaceFolder
+        )
+      )
+    ));
+    var result = mvc.perform(post("/mcp").servletPath("/mcp").header("X-BSL-Hub-Token", TOKEN)
+      .header("X-BSL-Hub-Owner", OWNER).header("Mcp-Session-Id", session)
+      .header("MCP-Protocol-Version", "2025-11-25").contentType("application/json")
+      .accept("application/json", "text/event-stream").content(payload))
+      .andExpect(status().isOk()).andReturn();
+    if (result.getRequest().isAsyncStarted()) {
+      result.getAsyncResult(5000);
+    }
+    return result.getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
   }
 
   private void checkMcp(MockMvc mvc) throws Exception {

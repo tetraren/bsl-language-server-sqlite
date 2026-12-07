@@ -25,8 +25,10 @@ import io.modelcontextprotocol.server.McpServerFeatures.SyncToolSpecification;
 import io.modelcontextprotocol.server.McpSyncServerExchange;
 import io.modelcontextprotocol.spec.McpSchema.CallToolRequest;
 import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
+import io.modelcontextprotocol.spec.McpSchema.TextContent;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.jspecify.annotations.Nullable;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.context.annotation.Profile;
@@ -120,13 +122,52 @@ public class McpToolSpecificationsBootstrapWrapper implements BeanPostProcessor 
       boolean list = McpWorkspaceFolders.LIST_TOOL.equals(request.name());
       var args = request.arguments() == null ? java.util.Map.<String, Object>of() : request.arguments();
       var result = managed.read(scope, args, list, () -> handler.apply(exchange, request));
-      return Boolean.TRUE.equals(result.isError()) ? managedError("BSL tool failed for the selected workspace") : result;
+      return Boolean.TRUE.equals(result.isError()) ? sanitizeManagedError(request.name(), result) : result;
     } catch (ResponseStatusException failure) {
       return managedError(failure.getReason());
     } catch (VirtualMachineError | LinkageError failure) {
       LOGGER.error("Managed MCP tool {} failed: {}", request.name(), failure.getClass().getSimpleName());
       return managedError("Analyzer failed while reading the workspace");
     }
+  }
+
+  private static CallToolResult sanitizeManagedError(String toolName, CallToolResult result) {
+    var message = extractErrorText(result);
+    LOGGER.warn("Managed MCP tool {} returned error: {}", toolName, message);
+    var safe = safeClientError(message);
+    return managedError(safe != null ? safe : "BSL tool failed for the selected workspace");
+  }
+
+  private static String extractErrorText(CallToolResult result) {
+    if (result.content() == null || result.content().isEmpty()) {
+      return "";
+    }
+    var parts = result.content().stream()
+      .filter(TextContent.class::isInstance)
+      .map(TextContent.class::cast)
+      .map(TextContent::text)
+      .filter(text -> text != null && !text.isBlank())
+      .map(String::strip)
+      .distinct()
+      .toList();
+    return String.join("; ", parts);
+  }
+
+  private static @Nullable String safeClientError(String message) {
+    if (message.isEmpty() || message.length() > 256) {
+      return null;
+    }
+    var firstLine = message.lines().findFirst().orElse("").strip();
+    if (firstLine.isEmpty()
+      || firstLine.indexOf('/') >= 0
+      || firstLine.indexOf('\\') >= 0
+      || firstLine.contains("file:")) {
+      return null;
+    }
+    if (firstLine.startsWith("Type is not found: ") || firstLine.startsWith("Global member is not found: ")) {
+      return firstLine;
+    }
+    return null;
   }
 
   private static CallToolResult managedError(String message) {

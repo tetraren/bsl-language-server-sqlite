@@ -576,6 +576,19 @@ public class TypeService implements SelfMemberClassifier {
   }
 
   /**
+   * Найти платформенный generic-тип по префиксу-семейству без плейсхолдера
+   * (например, {@code РегистрСведенийЗапись} → {@code РегистрСведенийЗапись.<Имя регистра сведений>})
+   * с учётом языкового скоупа.
+   *
+   * @param prefix   префикс семейства типа.
+   * @param fileType тип файла-потребителя (BSL/OS).
+   * @return найденный generic-тип либо empty.
+   */
+  public Optional<TypeRef> resolveGenericByPrefix(String prefix, FileType fileType) {
+    return typeRegistry.resolveGenericByPrefix(prefix, fileType);
+  }
+
+  /**
    * Типы, подмешанные в тип расширением, в порядке регистрации. Синтетические типы
    * форм ({@code ТаблицаФормы.<mdoRef>.<имя элемента>}) наследуют состав базового
    * вида данных через расширение — по нему можно отличить, что именно отображает
